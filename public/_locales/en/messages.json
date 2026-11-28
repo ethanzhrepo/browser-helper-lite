@@ -1,5 +1,5 @@
 {
-  "extName": { "message": "Browser Helper Lite" },
+  "extName": { "message": "Browser Helper Lite – AI Side Panel (BYOK)" },
   "extDescription": { "message": "AI side panel assistant for your own model and API key. Ask about pages and, on sites you allow, let it act for you." },
   "actionTitle": { "message": "Open Browser Helper" }
 }

@@ -1,5 +1,5 @@
 {
-  "extName": { "message": "Browser Helper Lite" },
+  "extName": { "message": "Browser Helper Lite – Panneau latéral IA (BYOK)" },
   "extDescription": { "message": "Assistant IA latéral pour votre modèle et votre clé API : interrogez les pages et laissez-le agir sur les sites autorisés." },
   "actionTitle": { "message": "Ouvrir Browser Helper" }
 }

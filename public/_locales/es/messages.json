@@ -1,5 +1,5 @@
 {
-  "extName": { "message": "Browser Helper Lite" },
+  "extName": { "message": "Browser Helper Lite – Panel lateral de IA (BYOK)" },
   "extDescription": { "message": "Asistente de IA lateral para tu modelo y tu clave de API: pregunta sobre las páginas y deja que actúe en los sitios que permitas." },
   "actionTitle": { "message": "Abrir Browser Helper" }
 }
