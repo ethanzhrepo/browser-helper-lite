@@ -175,4 +175,32 @@ test.describe.serial('one chat per tab', () => {
     await (await overlayButton(shop, 'stop'))!.click();
     await expect(shop.locator('browser-helper-overlay')).toHaveCount(0, { timeout: 10_000 });
   });
+
+  test('a turn left behind by a new chat in its own tab can be shown and closed', async () => {
+    const shop = context.pages().find((p) => p.url().endsWith('/shop.html'))!;
+    const own = await openPanelFor(context, extensionId, shop);
+    await own.getByRole('button', { name: 'New chat' }).click();
+    await ask(own, 'TEST-STOP: keep going here');
+    await expect(own.getByTestId('agent-run')).toBeVisible({ timeout: 20_000 });
+
+    // A new chat in the same tab while the turn goes on there: the bar leads back to it, in this panel.
+    await own.getByRole('button', { name: 'New chat' }).click();
+    const bar = own.getByTestId('other-task');
+    await expect(bar).toContainText('TEST-STOP: keep going here');
+    await bar.click();
+    await expect(own.getByTestId('user-message')).toHaveText(['TEST-STOP: keep going here']);
+    await expect(own.getByTestId('agent-run')).toBeVisible();
+    await expect(bar).toHaveCount(0);
+
+    // Or it is closed.
+    await own.getByRole('button', { name: 'New chat' }).click();
+    await expect(bar).toHaveCount(1);
+    await own.getByTestId('other-task-dismiss').click();
+    await expect(bar).toHaveCount(0);
+
+    await expect.poll(async () => Boolean(await overlayButton(shop, 'stop'))).toBe(true);
+    await (await overlayButton(shop, 'stop'))!.click();
+    await expect(shop.locator('browser-helper-overlay')).toHaveCount(0, { timeout: 10_000 });
+    await own.close();
+  });
 });

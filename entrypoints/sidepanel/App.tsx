@@ -408,9 +408,15 @@ export function App() {
     setView('chat');
   };
 
-  /** A turn of another tab's conversation: go to its tab, which shows that conversation. */
+  /** A turn of another conversation: go to its tab, which shows that conversation. */
   const showTask = (task: AgentTask) => {
-    const tabId = task.tabId ?? task.startTabId;
+    const waiting = task.waiting;
+    // Where the user is needed: a search tab that shows a CAPTCHA, or else the tab the turn works in.
+    const tabId = (waiting?.kind === 'handoff' ? waiting.tabId : undefined) ?? task.tabId ?? task.startTabId;
+    // It works in this very tab (a new chat was started here meanwhile), or in none: show it here.
+    if (tabId < 0 || tabId === tab?.id) return openFromHistory(task.conversationId);
+    // That tab shows the turn's conversation, even if it was switched to another chat meanwhile.
+    void linkTab(tabId, task.conversationId);
     // This panel stays with its own tab; that tab gets its panel (we are in a click, which Chrome needs).
     if (ownTab) openPanel(tabId).catch(() => undefined);
     else void conversation.open(task.conversationId);
@@ -420,7 +426,8 @@ export function App() {
         await browser.tabs.update(tabId, { active: true });
         await browser.windows.update(target.windowId, { focused: true });
       })
-      .catch(() => undefined);
+      // The tab is gone: show the conversation here.
+      .catch(() => openFromHistory(task.conversationId));
   };
 
   const voiceProblem = (problem: VoiceProblem, error?: ErrorInfo) =>

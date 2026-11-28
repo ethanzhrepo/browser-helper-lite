@@ -263,6 +263,28 @@ function compact(count: number): string {
   return count >= 1000 ? `${(count / 1000).toFixed(count >= 10_000 ? 0 : 1)}k` : String(count);
 }
 
+/** Thinking shows three lines at most and scrolls; while it streams it follows the newest line, unless you scrolled up. */
+function ReasoningText({ text }: { text: string }) {
+  const box = useRef<HTMLDivElement>(null);
+  const atEnd = useRef(true);
+  useLayoutEffect(() => {
+    if (box.current && atEnd.current) box.current.scrollTop = box.current.scrollHeight;
+  }, [text]);
+  return (
+    <div
+      ref={box}
+      onScroll={(event) => {
+        const el = event.currentTarget;
+        atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 4;
+      }}
+      className="mt-2 max-h-[3lh] overflow-y-auto whitespace-pre-wrap leading-relaxed"
+      data-testid="reasoning-text"
+    >
+      {text}
+    </div>
+  );
+}
+
 function AssistantMessage({ content, reasoning, modelId, usage, streaming, aborted, error, redo, speech }: {
   speech?: { speaking: boolean; toggle: () => void };
   content: string;
@@ -295,7 +317,7 @@ function AssistantMessage({ content, reasoning, modelId, usage, streaming, abort
             {t('message.reasoning')}
             <ChevronRight className="h-3.5 w-3.5 transition-transform group-open/reasoning:rotate-90" />
           </summary>
-          <div className="mt-2 whitespace-pre-wrap leading-relaxed">{reasoning}</div>
+          <ReasoningText text={reasoning} />
         </details>
       )}
       {content && <Markdown text={content} streaming={streaming} />}
