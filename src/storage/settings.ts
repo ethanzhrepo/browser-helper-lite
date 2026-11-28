@@ -32,6 +32,8 @@ export const DEFAULT_AGENT_SETTINGS: AgentSettings = {
   visionStrategy: 'auto',
   autoScreenshot: true,
   recordSteps: true,
+  watchStopsWithTab: true,
+  watchesSurviveRestart: false,
 };
 
 export const DEFAULT_SEARCH_SETTINGS: SearchSettings = {

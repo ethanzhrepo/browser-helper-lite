@@ -497,6 +497,7 @@
         "sensitivePage": "Cette page gère la sécurité du compte, des clés ou des paiements : chaque modification est demandée.",
         "unseen": "L'assistant ne peut pas lire ce qui est dessiné ici. Vérifiez l'image.",
         "watch": "La page est relue en arrière-plan, sans y toucher, pendant 30 jours au plus. Votre modèle n'est interrogé que lorsque ce qui est surveillé change.",
+        "watchOnce": "La page est lue une fois à ce moment-là, en arrière-plan, sans y toucher. Une notification vous donne la réponse.",
         "social": "Ceci agit en votre nom sur un réseau social (un j'aime, un abonnement, une publication)."
       },
       "allowOnce": "Autoriser une fois",
@@ -654,6 +655,10 @@
     },
     "recordSteps": "Garder des images pour revoir la tâche",
     "recordStepsHint": "Une petite capture avant chaque étape, stockée sur cet appareil. Pas sur les pages de connexion, de compte ou de paiement.",
+    "watchStopsWithTab": "Arrêter une surveillance quand son onglet se ferme",
+    "watchStopsWithTabHint": "Une surveillance lancée dans un onglet est supprimée quand vous fermez cet onglet.",
+    "watchesSurviveRestart": "Continuer après un redémarrage de Chrome",
+    "watchesSurviveRestartHint": "Désactivé : quitter Chrome supprime toutes les surveillances. Activé : elles continuent, sans être liées à un onglet.",
     "commands": {
       "title": "Commandes enregistrées",
       "hint": "Quand une tâche est terminée, enregistrez-la comme commande et relancez-la en tapant son nom après une barre oblique."
@@ -789,7 +794,8 @@
       "paused": "En pause",
       "met": "C'est arrivé",
       "failed": "Arrêtée : les vérifications échouaient",
-      "expired": "Terminée après 30 jours"
+      "expired": "Terminée après 30 jours",
+      "done": "Pas encore"
     },
     "checkFailed": "Vérification échouée : {{error}}",
     "checkNow": "Vérifier maintenant",
@@ -802,9 +808,26 @@
       "failedTitle": "Une surveillance s'est arrêtée",
       "failed": "{{site}} n'a pas pu être vérifié plusieurs fois de suite : {{condition}}",
       "slowedTitle": "Une surveillance a ralenti",
-      "slowed": "{{site}} a demandé un CAPTCHA ou ne s'est pas chargé. Nouvel essai plus tard : {{condition}}"
+      "slowed": "{{site}} a demandé un CAPTCHA ou ne s'est pas chargé. Nouvel essai plus tard : {{condition}}",
+      "doneTitle": "Pas encore",
+      "done": "{{site}} : {{condition}}",
+      "onceFailedTitle": "Vérification impossible",
+      "onceFailed": "{{site}} n'a pas pu être vérifiée : {{condition}}",
+      "missedTitle": "Pas vérifiée à temps",
+      "missed": "{{site}} n'a pas été vérifiée : Chrome était fermé à ce moment-là. {{condition}}",
+      "closedTitle": "Surveillance arrêtée",
+      "closed": "Son onglet a été fermé : {{condition}}"
     },
     "pace": "Vérifier",
+    "onceIn": "Regarder une fois",
+    "onceNext": "un coup d'œil {{when}}",
+    "next": "prochaine vérification {{when}}",
+    "nextReload": "prochain rechargement {{when}}",
+    "ends": {
+      "both": "Fermer cet onglet ou quitter Chrome l'arrête.",
+      "tab": "Fermer cet onglet l'arrête.",
+      "chrome": "Quitter Chrome l'arrête."
+    },
     "liveHint": "À ce rythme, la page reste ouverte dans un groupe d'onglets replié et est rechargée toutes les 30 secondes.",
     "groupTitle": "Surveillance",
     "interval": {
@@ -812,6 +835,12 @@
       "minutes": "toutes les {{n}} min",
       "hours": "toutes les {{n}} h",
       "day": "chaque jour"
+    },
+    "delay": {
+      "seconds": "dans {{n}} s",
+      "minutes": "dans {{n}} min",
+      "hours": "dans {{n}} h",
+      "now": "maintenant"
     },
     "rush": {
       "start": "Accélérer pendant {{minutes}} minutes",

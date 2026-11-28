@@ -51,6 +51,15 @@ const SETTLE_MS = 1500;
 const TAB_PREFIX = 'watchTab:';
 const GROUP_KEY = 'watchGroup';
 const tabKey = (id: string) => `${TAB_PREFIX}${id}`;
+/** Session storage: the page of a single look that is over and gone, for a click on its notification. */
+const doneUrlKey = (id: string) => `watchDoneUrl:${id}`;
+/** Session storage: one key per tab that went with a closed window (a window closes its tabs all at once); their watches end unless Chrome itself was quitting. */
+const CLOSED_TAB_PREFIX = 'watchClosedTab:';
+const SWEEP_ALARM = 'watchSweep';
+/** Session storage: set once this browser session's watches are settled (see sessionReady). */
+const SESSION_KEY = 'watchSession';
+/** How long to wait for Chrome to say why the service worker's session storage is empty. */
+const STARTUP_WAIT_MS = 2000;
 
 const hostOf = (url: string) => {
   try {
@@ -86,6 +95,8 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 const checking = new Set<string>();
 
 async function setAlarm(watch: Watch): Promise<void> {
+  // A single look: one timer at its time. One that is overdue (the browser was closed) fires at once.
+  if (watch.once) return browser.alarms.create(watchAlarm(watch.id), { when: Math.max(watch.dueAt ?? 0, Date.now()) });
   const minutes = alarmMinutes(watch);
   await browser.alarms.create(watchAlarm(watch.id), { delayInMinutes: minutes, periodInMinutes: minutes });
 }
@@ -310,19 +321,22 @@ async function judge(page: { title: string; content: string; url?: string }, wat
 async function notify(watch: Watch, settings: Settings, kind: WatchNotice): Promise<void> {
   if (!browser.notifications) return;
   const t = await createTranslator(resolveLocale(settings.language, browser.i18n.getUILanguage()));
+  // A single look fails after one try, not "several times in a row".
+  const key = watch.once && kind === 'failed' ? 'onceFailed' : kind;
   await browser.notifications
     .create(watchNotification(watch.id), {
       type: 'basic',
       iconUrl: browser.runtime.getURL('/icon/128.png'),
-      title: t(`watch.notification.${kind}Title`),
-      message: t(`watch.notification.${kind}`, { site: hostOf(watch.url), condition: watch.condition.slice(0, 140) }),
-      requireInteraction: kind === 'met',
+      title: t(`watch.notification.${key}Title`),
+      message: t(`watch.notification.${key}`, { site: hostOf(watch.url), condition: watch.condition.slice(0, 140) }),
+      // The user waited for a single look: its answer stays until they see it.
+      requireInteraction: kind === 'met' || Boolean(watch.once),
     })
     .catch(() => undefined);
 }
 
-/** What the user is told about: the condition holds, the watch gave up, or the site stopped answering and the watch slowed down. */
-export type WatchNotice = 'met' | 'failed' | 'slowed';
+/** What the user is told about: the condition holds, the watch gave up, the site stopped answering and the watch slowed down, a single look found that the condition does not hold yet or missed its time, or the watch's tab was closed. */
+export type WatchNotice = 'met' | 'failed' | 'slowed' | 'done' | 'missed' | 'closed';
 
 /** The site showed a CAPTCHA or a "checking your browser" page instead of its content. */
 class BlockedError extends Error {
@@ -379,7 +393,14 @@ export async function checkWatch(id: string, deps: CheckDeps = realDeps, { reloa
       if (next.status !== 'active') {
         await browser.alarms.clear(watchAlarm(id));
         await deps.release(id);
-        if (next.status === 'met' || next.status === 'failed') await deps.notify(next, settings, next.status);
+        if (next.status === 'met' || next.status === 'failed' || next.status === 'done') await deps.notify(next, settings, next.status);
+        // A single look whose time passed while Chrome was closed: no answer is coming, and the user should know.
+        if (next.once && next.status === 'expired') await deps.notify(next, settings, 'missed');
+        // A single look is over once the user is told: it leaves the list, and its notification still opens the page.
+        if (next.once) {
+          await browser.storage.session.set({ [doneUrlKey(id)]: next.url }).catch(() => undefined);
+          await db.watches.delete(id);
+        }
       }
       return next;
     };
@@ -390,8 +411,11 @@ export async function checkWatch(id: string, deps: CheckDeps = realDeps, { reloa
     let session: PageSession | undefined;
     try {
       session = await deps.open(watch, settings, { reload });
-      // Nothing to look with right now (no window): try again next time.
-      if (!session) return watch;
+      // Nothing to look with right now (no window): try again next time. A single look has no next time of its own.
+      if (!session) {
+        if (watch.once) await browser.alarms.create(watchAlarm(id), { delayInMinutes: 1 });
+        return watch;
+      }
       if (await session.blocked()) throw new BlockedError();
       const probe = watch.probe;
       if (probe && !ask && at - probe.judgedAt < recheckAfterMs(watch)) {
@@ -435,14 +459,15 @@ export async function checkWatch(id: string, deps: CheckDeps = realDeps, { reloa
 }
 
 /** Starts a watch and takes a first look. Throws when there are too many already. */
-export async function createWatch(input: { url: string; title: string; condition: string; everySeconds: unknown }, deps: CheckDeps = realDeps): Promise<Watch> {
+export async function createWatch(input: { url: string; title: string; condition: string; everySeconds: unknown; once?: boolean; tabId?: number }, deps: CheckDeps = realDeps): Promise<Watch> {
   const running = await db.watches.filter((watch) => watch.status === 'active' || watch.status === 'paused').count();
   if (running >= MAX_WATCHES) throw new Error(`There are already ${MAX_WATCHES} watches. Delete one first.`);
   const watch = newWatch({ id: newId(), ...input }, Date.now());
   await db.watches.put(watch);
   await setAlarm(watch);
   // The first look also finds what to compare from then on. Not waited for: the page takes a moment to load.
-  void checkWatch(watch.id, deps).catch((error: unknown) => console.error('Watch check failed', error));
+  // A single look waits for its time.
+  if (!watch.once) void checkWatch(watch.id, deps).catch((error: unknown) => console.error('Watch check failed', error));
   return watch;
 }
 
@@ -497,7 +522,7 @@ async function act(request: WatchActionRequest): Promise<WatchActionResult> {
         await closeLiveTab(watch.id);
         break;
       case 'rush': {
-        if (watch.status !== 'active') break;
+        if (watch.status !== 'active' || watch.once) break;
         if (!request.on) {
           await db.watches.put({ ...watch, rushUntil: undefined });
           if (!isLive({ ...watch, rushUntil: undefined })) await closeLiveTab(watch.id);
@@ -517,6 +542,7 @@ async function act(request: WatchActionRequest): Promise<WatchActionResult> {
         break;
       }
       case 'interval': {
+        if (watch.once) break;
         const next: Watch = { ...watch, everySeconds: clampSeconds(request.seconds) };
         await db.watches.put(next);
         if (next.status !== 'active') break;
@@ -527,10 +553,7 @@ async function act(request: WatchActionRequest): Promise<WatchActionResult> {
         break;
       }
       case 'delete':
-        await db.watches.delete(watch.id);
-        await browser.alarms.clear(watchAlarm(watch.id));
-        await closeLiveTab(watch.id);
-        await browser.notifications?.clear(watchNotification(watch.id)).catch(() => undefined);
+        await removeWatch(watch.id);
         break;
     }
     return { ok: true };
@@ -549,6 +572,44 @@ export async function clearWatches(): Promise<void> {
   await db.watches.clear();
 }
 
+/** Deletes a watch with its timer, its tab and its notification. */
+async function removeWatch(id: string): Promise<void> {
+  await db.watches.delete(id);
+  await browser.alarms.clear(watchAlarm(id));
+  await closeLiveTab(id);
+  await browser.notifications?.clear(watchNotification(id)).catch(() => undefined);
+}
+
+/**
+ * The tabs were closed: the watches set up in them end, so none pile up in
+ * the background. Chrome gives no way to ask before a tab closes, so the user
+ * is told afterwards, and was told on the card that set the watch up.
+ */
+export async function stopWatchesOfTabs(tabIds: number[], deps: Pick<CheckDeps, 'notify'> = realDeps): Promise<number> {
+  if (tabIds.length === 0) return 0;
+  const settings = await loadSettings();
+  if (!settings.agent.watchStopsWithTab) return 0;
+  const closed = new Set(tabIds);
+  const watches = await db.watches.filter((watch) => watch.tabId !== undefined && closed.has(watch.tabId)).toArray();
+  for (const watch of watches) {
+    await removeWatch(watch.id);
+    if (watch.status === 'active') await deps.notify(watch, settings, 'closed');
+  }
+  return watches.length;
+}
+
+/**
+ * Chrome started: watches either go on, no longer tied to a tab (tab ids do
+ * not survive a restart), or all end with the session the user quit.
+ */
+export async function onBrowserStart(): Promise<void> {
+  const settings = await loadSettings();
+  if (!settings.agent.watchesSurviveRestart) return clearWatches();
+  await db.watches.toCollection().modify((watch) => {
+    delete watch.tabId;
+  });
+}
+
 /** Every active watch has its timer, and no timer is left without one (after an update or a restart). */
 async function syncAlarms(): Promise<void> {
   const watches = await db.watches.toArray();
@@ -562,22 +623,50 @@ async function syncAlarms(): Promise<void> {
 
 export function registerWatchService(): void {
   if (!browser.alarms) return;
+  // Empty session storage means Chrome started, or the extension was installed, updated or turned on again. Only the
+  // first ends or unties the watches, and an overdue timer firing at startup must wait for that, not look at a page first.
+  let startedBy: (browserStart: boolean) => void = () => undefined;
+  const browserStarted = new Promise<boolean>((resolve) => {
+    startedBy = resolve;
+    setTimeout(() => resolve(false), STARTUP_WAIT_MS);
+  });
+  browser.runtime.onStartup?.addListener(() => startedBy(true));
+  browser.runtime.onInstalled?.addListener(() => startedBy(false));
+  let settled: Promise<void> | undefined;
+  const sessionReady = () =>
+    (settled ??= (async () => {
+      if ((await browser.storage.session.get(SESSION_KEY))[SESSION_KEY]) return;
+      if (await browserStarted) await onBrowserStart();
+      await browser.storage.session.set({ [SESSION_KEY]: true });
+    })().catch((error: unknown) => console.warn('Could not settle the watches at startup', error)));
+
   browser.alarms.onAlarm.addListener((alarm) => {
+    if (alarm.name === SWEEP_ALARM) {
+      // Chrome is still running half a minute after a window closed: it was the window, not Chrome quitting.
+      void browser.storage.session.get(null).then(async (stored) => {
+        const keys = Object.keys(stored).filter((key) => key.startsWith(CLOSED_TAB_PREFIX));
+        await browser.storage.session.remove(keys);
+        await stopWatchesOfTabs(keys.map((key) => Number(key.slice(CLOSED_TAB_PREFIX.length))).filter(Number.isInteger));
+      });
+      return;
+    }
     const id = watchOfAlarm(alarm.name);
     if (!id) return;
-    void db.watches.get(id).then((watch) => {
-      // A rush that the service worker lost (Chrome stopped it) goes on from here.
-      if (watch?.status === 'active' && isRushing(watch, Date.now())) rush(id);
-      else void checkWatch(id).catch((error: unknown) => console.error('Watch check failed', error));
-    });
+    void sessionReady()
+      .then(() => db.watches.get(id))
+      .then((watch) => {
+        // A rush that the service worker lost (Chrome stopped it) goes on from here.
+        if (watch?.status === 'active' && isRushing(watch, Date.now())) rush(id);
+        else void checkWatch(id).catch((error: unknown) => console.error('Watch check failed', error));
+      });
   });
-  void syncAlarms().catch((error: unknown) => console.warn('Could not restore the watch timers', error));
-  void db.watches
-    .toArray()
+  void sessionReady()
+    .then(() => syncAlarms())
+    .then(() => db.watches.toArray())
     .then((watches) => {
       for (const watch of watches) if (watch.status === 'active' && isRushing(watch, Date.now())) rush(watch.id);
     })
-    .catch(() => undefined);
+    .catch((error: unknown) => console.warn('Could not restore the watch timers', error));
 
   browser.runtime.onMessage.addListener((message: WatchActionRequest | { type: 'watch.changed'; id: string }, sender: Browser.runtime.MessageSender, sendResponse) => {
     if (message?.type === 'watch.action') {
@@ -593,6 +682,19 @@ export function registerWatchService(): void {
       });
     }
     return undefined;
+  });
+
+  // Closing the tab a watch was set up in ends it. A tab that goes with its window may be Chrome quitting, which the
+  // restart setting decides: wait and see whether Chrome is still running (the sweep timer does not outlive it).
+  browser.tabs.onRemoved.addListener((tabId, info) => {
+    if (!info.isWindowClosing) {
+      void stopWatchesOfTabs([tabId]).catch((error: unknown) => console.error('Could not stop the watches of a closed tab', error));
+      return;
+    }
+    void (async () => {
+      await browser.storage.session.set({ [`${CLOSED_TAB_PREFIX}${tabId}`]: true });
+      await browser.alarms.create(SWEEP_ALARM, { delayInMinutes: 0.5 });
+    })().catch(() => undefined);
   });
 
   // Closing a live watch's tab is the plain way to say "stop": the watch is paused, not opened again behind the user's back.
@@ -613,8 +715,13 @@ export function registerWatchService(): void {
     const id = watchOfNotification(notificationId);
     if (!id) return;
     void browser.notifications.clear(notificationId);
-    void db.watches.get(id).then((watch) => {
-      if (watch && /^https?:\/\//.test(watch.url)) void browser.tabs.create({ url: watch.url });
-    });
+    void (async () => {
+      const watch = await db.watches.get(id);
+      const key = doneUrlKey(id);
+      const done = (await browser.storage.session.get(key).catch(() => ({}) as Record<string, unknown>))[key];
+      await browser.storage.session.remove(key).catch(() => undefined);
+      const url = watch?.url ?? (typeof done === 'string' ? done : undefined);
+      if (url && /^https?:\/\//.test(url)) void browser.tabs.create({ url });
+    })();
   });
 }

@@ -490,6 +490,7 @@
         "sensitivePage": "This page handles account security, keys or payments, so every change asks.",
         "unseen": "The assistant can't read what is drawn here. Check the picture.",
         "watch": "The page is read again, in the background, without touching it, for up to 30 days. Your model is asked only when what it watches on the page changes.",
+        "watchOnce": "The page is read once at that time, in the background, without touching it. You get a notification with the answer.",
         "social": "This acts in your name on a social site (a like, a follow, a post)."
       },
       "allowOnce": "Allow once",
@@ -644,6 +645,10 @@
     },
     "recordSteps": "Keep pictures for replay",
     "recordStepsHint": "A small screenshot before each step, stored on this device. Not on sign-in, account or payment pages.",
+    "watchStopsWithTab": "Stop watches when their tab closes",
+    "watchStopsWithTabHint": "A watch set up in a tab is deleted when you close that tab.",
+    "watchesSurviveRestart": "Keep watching after Chrome restarts",
+    "watchesSurviveRestartHint": "Off: quitting Chrome deletes all watches. On: they go on, no longer tied to a tab.",
     "commands": {
       "title": "Saved commands",
       "hint": "When a task has finished, save it as a command and run it again by typing its name after a slash."
@@ -778,7 +783,8 @@
       "paused": "Paused",
       "met": "It happened",
       "failed": "Stopped: checks kept failing",
-      "expired": "Ended after 30 days"
+      "expired": "Ended after 30 days",
+      "done": "Not yet"
     },
     "checkFailed": "Check failed: {{error}}",
     "checkNow": "Check now",
@@ -791,9 +797,26 @@
       "failedTitle": "A watch stopped",
       "failed": "{{site}} could not be checked several times in a row: {{condition}}",
       "slowedTitle": "A watch slowed down",
-      "slowed": "{{site}} asked for a CAPTCHA or did not load. It will be tried again later: {{condition}}"
+      "slowed": "{{site}} asked for a CAPTCHA or did not load. It will be tried again later: {{condition}}",
+      "doneTitle": "Not yet",
+      "done": "{{site}}: {{condition}}",
+      "onceFailedTitle": "Could not check",
+      "onceFailed": "{{site}} could not be checked: {{condition}}",
+      "missedTitle": "Not checked in time",
+      "missed": "{{site}} was not checked: Chrome was closed at the time. {{condition}}",
+      "closedTitle": "Watch stopped",
+      "closed": "Its tab was closed: {{condition}}"
     },
     "pace": "Check",
+    "onceIn": "Look once",
+    "onceNext": "looks once {{when}}",
+    "next": "next check {{when}}",
+    "nextReload": "next reload {{when}}",
+    "ends": {
+      "both": "Closing this tab or quitting Chrome stops it.",
+      "tab": "Closing this tab stops it.",
+      "chrome": "Quitting Chrome stops it."
+    },
     "liveHint": "At this pace the page stays open in a collapsed tab group, and is reloaded every 30 seconds.",
     "groupTitle": "Watching",
     "interval": {
@@ -801,6 +824,12 @@
       "minutes": "every {{n}} min",
       "hours": "every {{n}} h",
       "day": "every day"
+    },
+    "delay": {
+      "seconds": "in {{n}} s",
+      "minutes": "in {{n}} min",
+      "hours": "in {{n}} h",
+      "now": "now"
     },
     "rush": {
       "start": "Rush for {{minutes}} minutes",

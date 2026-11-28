@@ -19,7 +19,9 @@ export type WatchStatus =
   /** Several checks in a row could not read the page or ask the model. */
   | 'failed'
   /** Its time ran out. */
-  | 'expired';
+  | 'expired'
+  /** A single look (`once`) found that the condition does not hold yet. */
+  | 'done';
 
 export interface WatchCheck {
   at: number;
@@ -42,7 +44,13 @@ export interface Watch {
   title: string;
   /** What to look for, in the words the user approved. */
   condition: string;
+  /** Seconds between looks; for a single look, how long after its creation it is due. */
   everySeconds: number;
+  /** The tab it was set up in: closing that tab deletes the watch, when the user's settings say so. Unset once Chrome restarts. */
+  tabId?: number;
+  /** One look at `dueAt`, then the user is told what it found and the watch is removed. */
+  once?: boolean;
+  dueAt?: number;
   status: WatchStatus;
   createdAt: number;
   expiresAt: number;
@@ -87,6 +95,12 @@ export const RUSH_MINUTES = 10;
 const RETRY_MINUTES = 5;
 /** A forgotten watch does not go on for ever. */
 export const WATCH_DAYS = 30;
+/** Offered for a single look. Chrome's timers do not fire sooner than half a minute. */
+export const ONCE_DELAYS = [60, 5 * 60, 10 * 60, 30 * 60, 60 * 60, 3 * 60 * 60, 6 * 60 * 60, 24 * 60 * 60];
+export const MIN_ONCE_SECONDS = 30;
+export const DEFAULT_ONCE_SECONDS = 10 * 60;
+/** A single look Chrome could not take on time (the browser was closed) is still taken this late; after that it is missed, and the user is told. */
+export const ONCE_GRACE_MS = 60 * 60 * 1000;
 export const MAX_WATCHES = 20;
 /** After this many failed checks in a row a watch stops and says so. */
 export const MAX_WATCH_FAILURES = 3;
@@ -112,10 +126,18 @@ export function clampSeconds(value: unknown): number {
   return Math.min(Math.max(seconds, MIN_WATCH_SECONDS), MAX_WATCH_SECONDS);
 }
 
+/** Seconds until a single look: ten minutes unless told otherwise, from half a minute to a day. */
+export function clampDelay(value: unknown): number {
+  const seconds = Math.round(Number(value));
+  if (!Number.isFinite(seconds) || seconds <= 0) return DEFAULT_ONCE_SECONDS;
+  return Math.min(Math.max(seconds, MIN_ONCE_SECONDS), MAX_WATCH_SECONDS);
+}
+
 export const isRushing = (watch: Pick<Watch, 'rushUntil'>, now: number) => (watch.rushUntil ?? 0) > now;
 
-/** Whether the watch keeps its page open in a background tab between looks. */
-export const isLive = (watch: Pick<Watch, 'everySeconds' | 'rushUntil'>, now = 0) => watch.everySeconds < LIVE_BELOW_SECONDS || isRushing(watch, now);
+/** Whether the watch keeps its page open in a background tab between looks. A single look never does. */
+export const isLive = (watch: Pick<Watch, 'everySeconds' | 'rushUntil' | 'once'>, now = 0) =>
+  !watch.once && (watch.everySeconds < LIVE_BELOW_SECONDS || isRushing(watch, now));
 
 /** Minutes between a watch's timer ticks, each of which loads the page afresh: its interval, but not below the floor. */
 export const alarmMinutes = (watch: Pick<Watch, 'everySeconds'>) => Math.max(watch.everySeconds, RELOAD_FLOOR_SECONDS) / 60;
@@ -160,16 +182,20 @@ export function recheckAfterMs(watch: Pick<Watch, 'everySeconds'>): number {
   return Math.min(Math.max(30 * 60, watch.everySeconds * 10), 6 * 60 * 60) * 1000;
 }
 
-export function newWatch(input: { id: string; url: string; title: string; condition: string; everySeconds: unknown }, now: number): Watch {
+export function newWatch(input: { id: string; url: string; title: string; condition: string; everySeconds: unknown; once?: boolean; tabId?: number }, now: number): Watch {
+  const everySeconds = input.once ? clampDelay(input.everySeconds) : clampSeconds(input.everySeconds);
+  const dueAt = input.once ? now + everySeconds * 1000 : undefined;
   return {
     id: input.id,
     url: input.url,
     title: input.title.replace(/\s+/g, ' ').trim().slice(0, 200),
     condition: input.condition.replace(/\s+/g, ' ').trim().slice(0, CONDITION_CHARS),
-    everySeconds: clampSeconds(input.everySeconds),
+    everySeconds,
+    ...(input.once ? { once: true, dueAt } : {}),
+    ...(input.tabId !== undefined && input.tabId >= 0 ? { tabId: input.tabId } : {}),
     status: 'active',
     createdAt: now,
-    expiresAt: now + WATCH_DAYS * 24 * 60 * 60 * 1000,
+    expiresAt: dueAt !== undefined ? dueAt + ONCE_GRACE_MS : now + WATCH_DAYS * 24 * 60 * 60 * 1000,
     checks: 0,
     failures: 0,
     history: [],
@@ -231,10 +257,23 @@ export function unchanged(parts: WatchPart[], now: (string | null)[]): boolean {
   return parts.length > 0 && parts.length === now.length && parts.every((part, index) => now[index] !== null && now[index] === part.text);
 }
 
-/** A watch after the model was asked. It stops when the condition is met, when its time is up, or after too many failures in a row. */
+/**
+ * A watch after the model was asked. It stops when the condition is met, when its time is up, or after too many failures in a row.
+ * A single look stops after this one check, whatever it found.
+ */
 export function afterCheck(watch: Watch, check: WatchCheck, usage?: Usage, parts?: WatchPart[]): Watch {
   const failures = check.error ? watch.failures + 1 : 0;
-  const status: WatchStatus = check.met ? 'met' : failures >= MAX_WATCH_FAILURES ? 'failed' : check.at >= watch.expiresAt ? 'expired' : watch.status;
+  const status: WatchStatus = check.met
+    ? 'met'
+    : watch.once
+      ? check.error
+        ? 'failed'
+        : 'done'
+      : failures >= MAX_WATCH_FAILURES
+        ? 'failed'
+        : check.at >= watch.expiresAt
+          ? 'expired'
+          : watch.status;
   return {
     ...watch,
     status,

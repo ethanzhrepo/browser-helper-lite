@@ -31,7 +31,7 @@ Settings, model connections and their API keys, conversations, pages you attach,
 
 **Pages the assistant opens or acts on** receive what any visit sends, as when you open them yourself: on forums and social media the assistant reads in a tab, signed in as you. A like, a vote, a follow or a post always asks you first. Site access is granted by you, per site or for all sites, and can be revoked under Settings › Site access or in Chrome.
 
-**Watched pages** are opened in a background tab and read like any page the assistant reads; their text goes to your model when the watch starts and whenever the part of the page it depends on changes. Watches end after 30 days.
+**Watched pages** are opened in a background tab and read like any page the assistant reads; their text goes to your model when the watch starts and whenever the part of the page it depends on changes. Watches end after 30 days, and by default when you close the tab they were set up in or quit Chrome. A single look ("check this in 10 minutes") reads the page once at its time, and is removed after telling you the answer.
 
 **Update check** (copies installed from GitHub only): once a day the extension asks GitHub for this project's latest release number. The request carries nothing about you, and you can turn it off under Settings › About. Copies installed from the Chrome Web Store are updated by Chrome and never make this request.
 

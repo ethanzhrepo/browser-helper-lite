@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { fakeBrowser } from 'wxt/testing/fake-browser';
 import { commandFrom, commandName, outlineOf } from '../../src/agent/outline';
 import type { AgentAction, AgentTask } from '../../src/agent/types';
-import { checkWatch, createWatch, type CheckDeps, type PageSession } from '../../src/background/watch-service';
+import { checkWatch, createWatch, onBrowserStart, stopWatchesOfTabs, type CheckDeps, type PageSession } from '../../src/background/watch-service';
+import { updateSettings } from '../../src/storage/settings';
 import { newTextNote, viewText } from '../../src/agent/prompt';
 import { describeProduct, productFromJsonLd } from '../../src/browser/product';
 import { regionSize } from '../../src/browser/region';
@@ -12,7 +13,7 @@ import { buildBackup, parseBackup, restoreBackup } from '../../src/storage/backu
 import { appendMessage, clearConversations, createConversation, db, getMessages, truncateConversation } from '../../src/storage/db';
 import { numberOf, sortOrder, toCsv } from '../../src/ui/table';
 import { speakable, speechChunks, spokenLanguage } from '../../src/voice/speak';
-import { alarmMinutes, clampSeconds, isLive, isRushing, MAX_WATCHES, parseVerdict, recheckAfterMs, retryAfterMs, textDigest, unchanged, watchAlarm, type Watch, type WatchPart } from '../../src/watch/watch';
+import { alarmMinutes, clampDelay, clampSeconds, isLive, isRushing, MAX_WATCHES, parseVerdict, recheckAfterMs, retryAfterMs, textDigest, unchanged, watchAlarm, type Watch, type WatchPart } from '../../src/watch/watch';
 
 describe('reading replies aloud', () => {
   it('says the words of a reply, not its markup, code or addresses', () => {
@@ -425,6 +426,103 @@ describe('watched pages', () => {
     now += 10_000;
     await checkWatch(watch.id, deps, { reload: false, live: true });
     expect(log).toEqual([]);
+  });
+
+  it('takes a single look at its time, tells the user what it found, and leaves the list', async () => {
+    expect([clampDelay(undefined), clampDelay('x'), clampDelay(0), clampDelay(5), clampDelay(600), clampDelay(1e9)]).toEqual([600, 600, 600, 30, 600, 86_400]);
+    const single = async () => {
+      const before = Date.now();
+      const watch = await createWatch({ ...input, everySeconds: 600, once: true }, deps);
+      lastId = watch.id;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      return { watch, before };
+    };
+
+    // Set up: one timer at its time, no repeat, and no look before then. It never keeps a page open.
+    const { watch, before } = await single();
+    expect(watch).toMatchObject({ once: true, everySeconds: 600, status: 'active' });
+    expect(watch.dueAt! - before).toBeGreaterThanOrEqual(600_000);
+    expect(await alarms()).toEqual(['watch:undefined']);
+    expect((await fakeBrowser.alarms.get(watchAlarm(watch.id)))!.scheduledTime).toBe(watch.dueAt);
+    expect(log).toEqual([]);
+    expect(isLive({ everySeconds: 1, once: true })).toBe(false);
+
+    // Not yet: the user is told so, and the watch is gone.
+    expect(await checkWatch(watch.id, deps)).toMatchObject({ status: 'done', checks: 1 });
+    expect(log).toEqual(['open:reload', 'read', 'judge', 'release:true', 'done']);
+    expect(told).toEqual(['done:The charger is in stock']);
+    expect(await db.watches.get(watch.id)).toBeUndefined();
+    expect(await alarms()).toEqual([]);
+    // Its notification still opens the page.
+    expect(await fakeBrowser.storage.session.get(`watchDoneUrl:${watch.id}`)).toEqual({ [`watchDoneUrl:${watch.id}`]: input.url });
+
+    // It happened.
+    told = [];
+    stock = 'In stock';
+    const met = (await single()).watch;
+    expect(await checkWatch(met.id, deps)).toMatchObject({ status: 'met' });
+    expect(told).toEqual(['met:The charger is in stock']);
+    expect(await db.watches.get(met.id)).toBeUndefined();
+
+    // The page could not be read: one try, not three.
+    told = [];
+    pageError = new Error('Timed out');
+    const broken = (await single()).watch;
+    expect(await checkWatch(broken.id, deps)).toMatchObject({ status: 'failed', failures: 1 });
+    expect(told).toEqual(['failed:The charger is in stock']);
+    expect(await db.watches.get(broken.id)).toBeUndefined();
+
+    // No window to look in: it tries again a minute later, rather than never.
+    pageError = undefined;
+    noWindow = true;
+    const later = (await single()).watch;
+    expect(await checkWatch(later.id, deps)).toMatchObject({ status: 'active', checks: 0 });
+    expect((await fakeBrowser.alarms.get(watchAlarm(later.id)))!.scheduledTime).toBeLessThan(later.dueAt!);
+
+    // Chrome was closed at its time and long after: no late look, but the user is told it was missed.
+    noWindow = false;
+    told = [];
+    log = [];
+    const missed = (await single()).watch;
+    now = missed.dueAt! + 2 * 60 * 60 * 1000;
+    expect(await checkWatch(missed.id, deps)).toMatchObject({ status: 'expired' });
+    expect(log).toEqual(['release:true']);
+    expect(told).toEqual(['missed:The charger is in stock']);
+    expect(await db.watches.get(missed.id)).toBeUndefined();
+  });
+
+  it('ends with the tab it was set up in, and with Chrome, unless the settings say otherwise', async () => {
+    const inTab = async (tabId?: number) => (await createWatch({ ...input, tabId }, { ...deps, open: async () => undefined })).id;
+    const ids = () => db.watches.toCollection().primaryKeys();
+
+    // Closing the tab deletes its watches, with their timers, and says so; other tabs' watches go on.
+    const a = await inTab(7);
+    const b = await inTab(7);
+    const c = await inTab(8);
+    const free = await inTab();
+    expect((await db.watches.get(a))!.tabId).toBe(7);
+    expect(await stopWatchesOfTabs([7], deps)).toBe(2);
+    expect((await ids()).sort()).toEqual([c, free].sort());
+    expect(await fakeBrowser.alarms.get(watchAlarm(a))).toBeUndefined();
+    expect(await fakeBrowser.alarms.get(watchAlarm(b))).toBeUndefined();
+    expect(told).toEqual(['closed:The charger is in stock', 'closed:The charger is in stock']);
+
+    // Turned off: closing the tab leaves them be.
+    await updateSettings((s) => ({ ...s, agent: { ...s.agent, watchStopsWithTab: false } }));
+    expect(await stopWatchesOfTabs([8], deps)).toBe(0);
+    expect(await ids()).toContain(c);
+
+    // Chrome opened again with the setting on: they go on, no longer tied to a tab (tab ids start over).
+    await updateSettings((s) => ({ ...s, agent: { ...s.agent, watchStopsWithTab: true, watchesSurviveRestart: true } }));
+    await onBrowserStart();
+    expect((await db.watches.toArray()).map((watch) => watch.tabId)).toEqual([undefined, undefined]);
+    expect(await stopWatchesOfTabs([8], deps)).toBe(0);
+
+    // By default quitting Chrome ends them all.
+    await updateSettings((s) => ({ ...s, agent: { ...s.agent, watchesSurviveRestart: false } }));
+    await onBrowserStart();
+    expect(await ids()).toEqual([]);
+    expect(await fakeBrowser.alarms.getAll()).toEqual([]);
   });
 });
 

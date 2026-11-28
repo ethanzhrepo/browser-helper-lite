@@ -26,8 +26,9 @@ import { commandFrom, commandName, outlineOf } from '../../src/agent/outline';
 import { ALL_SITES_PATTERN, requestHostAccess } from '../../src/permissions/hosts';
 import { newId } from '../../src/storage/db';
 import { updateSettings } from '../../src/storage/settings';
-import { formatInterval } from '../../src/watch/format';
-import { clampSeconds, LIVE_BELOW_SECONDS, WATCH_INTERVALS } from '../../src/watch/watch';
+import { useSettings } from '../../src/ui/useSettings';
+import { formatDelay, formatInterval } from '../../src/watch/format';
+import { clampDelay, clampSeconds, LIVE_BELOW_SECONDS, ONCE_DELAYS, WATCH_INTERVALS } from '../../src/watch/watch';
 import type { AgentAction, AgentClientMessage, AgentTask, ApprovalDecision, WaitReason } from '../../src/agent/types';
 import { Button } from '../../src/ui/Button';
 import { ReplayView } from './ReplayView';
@@ -423,6 +424,7 @@ function WaitingCard({ task, waiting, onSend }: {
   onSend: (message: AgentClientMessage) => void;
 }) {
   const { t } = useTranslation();
+  const settings = useSettings();
   // Allow buttons wake up shortly after a card appears, so a click meant for the previous card cannot approve this one.
   const [armed, setArmed] = useState(false);
   useEffect(() => {
@@ -435,7 +437,9 @@ function WaitingCard({ task, waiting, onSend }: {
   const approval = waiting.kind === 'approval' ? waiting : undefined;
   // A watch: how often to look is the user's to say, on the card.
   const watched = approval?.reason === 'watch' ? task.steps.flatMap((step) => step.actions).find((a) => a.id === approval.actionId) : undefined;
-  const [everySeconds, setEverySeconds] = useState(() => clampSeconds(watched?.args.every_seconds));
+  // A single look later: the card picks when, instead of how often.
+  const once = watched !== undefined && watched.args.after_seconds !== undefined && watched.args.after_seconds !== null;
+  const [everySeconds, setEverySeconds] = useState(() => (once ? clampDelay(watched?.args.after_seconds) : clampSeconds(watched?.args.every_seconds)));
   const highRisk = Boolean(approval) && (approval!.risk >= 3 || ['injection', 'exfiltration', 'secret'].includes(approval!.reason));
   const grantSite = () => {
     if (waiting.kind !== 'permission') return;
@@ -463,7 +467,12 @@ function WaitingCard({ task, waiting, onSend }: {
 
   if (waiting.kind === 'approval') {
     const decide = (decision: ApprovalDecision) => respond({ kind: 'approval', actionId: waiting.actionId, decision, ...(watched ? { everySeconds } : {}) });
-    const paces = [...new Set([...WATCH_INTERVALS, everySeconds])].sort((a, b) => a - b);
+    const paces = [...new Set([...(once ? ONCE_DELAYS : WATCH_INTERVALS), everySeconds])].sort((a, b) => a - b);
+    const formatPace = once ? formatDelay : formatInterval;
+    // What ends the watch besides itself, by the user's settings.
+    const stopsWithTab = settings?.agent.watchStopsWithTab;
+    const stopsWithChrome = settings ? !settings.agent.watchesSurviveRestart : undefined;
+    const ends = stopsWithTab && stopsWithChrome ? 'both' : stopsWithTab ? 'tab' : stopsWithChrome ? 'chrome' : undefined;
     const action = task.steps.flatMap((step) => step.actions).find((a) => a.id === waiting.actionId);
     // Trusting a whole site makes no sense when the page itself is the problem.
     const suspicious = Boolean(task.injection) || waiting.reason === 'injection' || waiting.reason === 'exfiltration' || waiting.reason === 'secret';
@@ -511,7 +520,7 @@ function WaitingCard({ task, waiting, onSend }: {
           )}
           {watched && (
             <label className="flex items-center justify-between gap-3 rounded-lg bg-subtle px-3 py-2 text-xs">
-              <span className="font-medium text-fg">{t('watch.pace')}</span>
+              <span className="font-medium text-fg">{once ? t('watch.onceIn') : t('watch.pace')}</span>
               <select
                 value={everySeconds}
                 onChange={(event) => setEverySeconds(Number(event.target.value))}
@@ -520,15 +529,17 @@ function WaitingCard({ task, waiting, onSend }: {
               >
                 {paces.map((seconds) => (
                   <option key={seconds} value={seconds}>
-                    {formatInterval(t, seconds)}
+                    {formatPace(t, seconds)}
                   </option>
                 ))}
               </select>
             </label>
           )}
           <p className="text-xs text-muted">
-            {t(`agent.approval.reason.${waiting.reason}`)}
-            {watched && everySeconds < LIVE_BELOW_SECONDS && <> {t('watch.liveHint')}</>}
+            {t(once ? 'agent.approval.reason.watchOnce' : `agent.approval.reason.${waiting.reason}`)}
+            {watched && !once && everySeconds < LIVE_BELOW_SECONDS && <> {t('watch.liveHint')}</>}
+            {/* Chrome cannot ask before a tab closes: say it here, when the watch is set up. */}
+            {watched && ends && <> {t(`watch.ends.${ends}`)}</>}
           </p>
         </div>
         <div className="grid grid-cols-2 gap-1.5">

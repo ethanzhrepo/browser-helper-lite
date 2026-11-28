@@ -497,6 +497,7 @@
         "sensitivePage": "Esta página gestiona la seguridad de la cuenta, claves o pagos, así que cada cambio pregunta.",
         "unseen": "El asistente no puede leer lo que está dibujado aquí. Revisa la imagen.",
         "watch": "La página se vuelve a leer en segundo plano, sin tocarla, durante 30 días como máximo. Tu modelo solo se consulta cuando cambia lo que se vigila.",
+        "watchOnce": "La página se lee una vez a esa hora, en segundo plano, sin tocarla. Una notificación te da la respuesta.",
         "social": "Esto actúa en tu nombre en una red social (un me gusta, seguir, publicar)."
       },
       "allowOnce": "Permitir una vez",
@@ -654,6 +655,10 @@
     },
     "recordSteps": "Guardar imágenes para la repetición",
     "recordStepsHint": "Una captura pequeña antes de cada paso, guardada en este dispositivo. No en páginas de inicio de sesión, cuenta o pago.",
+    "watchStopsWithTab": "Detener una vigilancia al cerrar su pestaña",
+    "watchStopsWithTabHint": "Una vigilancia creada en una pestaña se borra al cerrar esa pestaña.",
+    "watchesSurviveRestart": "Seguir vigilando tras reiniciar Chrome",
+    "watchesSurviveRestartHint": "Desactivado: al salir de Chrome se borran todas. Activado: siguen, sin estar ligadas a una pestaña.",
     "commands": {
       "title": "Comandos guardados",
       "hint": "Cuando una tarea termine, guárdala como comando y repítela escribiendo su nombre tras una barra."
@@ -789,7 +794,8 @@
       "paused": "En pausa",
       "met": "Ha ocurrido",
       "failed": "Detenida: las comprobaciones fallaban",
-      "expired": "Terminó a los 30 días"
+      "expired": "Terminó a los 30 días",
+      "done": "Todavía no"
     },
     "checkFailed": "Comprobación fallida: {{error}}",
     "checkNow": "Comprobar ahora",
@@ -802,9 +808,26 @@
       "failedTitle": "Una vigilancia se detuvo",
       "failed": "{{site}} no se pudo comprobar varias veces seguidas: {{condition}}",
       "slowedTitle": "Una vigilancia va más lenta",
-      "slowed": "{{site}} pidió un CAPTCHA o no cargó. Se intentará más tarde: {{condition}}"
+      "slowed": "{{site}} pidió un CAPTCHA o no cargó. Se intentará más tarde: {{condition}}",
+      "doneTitle": "Todavía no",
+      "done": "{{site}}: {{condition}}",
+      "onceFailedTitle": "No se pudo comprobar",
+      "onceFailed": "No se pudo comprobar {{site}}: {{condition}}",
+      "missedTitle": "No se comprobó a tiempo",
+      "missed": "No se comprobó {{site}}: Chrome estaba cerrado en ese momento. {{condition}}",
+      "closedTitle": "Vigilancia detenida",
+      "closed": "Se cerró su pestaña: {{condition}}"
     },
     "pace": "Comprobar",
+    "onceIn": "Mirar una vez",
+    "onceNext": "mira una vez {{when}}",
+    "next": "próxima comprobación {{when}}",
+    "nextReload": "próxima recarga {{when}}",
+    "ends": {
+      "both": "Cerrar esta pestaña o salir de Chrome la detiene.",
+      "tab": "Cerrar esta pestaña la detiene.",
+      "chrome": "Salir de Chrome la detiene."
+    },
     "liveHint": "A este ritmo, la página queda abierta en un grupo de pestañas contraído y se recarga cada 30 segundos.",
     "groupTitle": "Vigilando",
     "interval": {
@@ -812,6 +835,12 @@
       "minutes": "cada {{n}} min",
       "hours": "cada {{n}} h",
       "day": "cada día"
+    },
+    "delay": {
+      "seconds": "en {{n}} s",
+      "minutes": "en {{n}} min",
+      "hours": "en {{n}} h",
+      "now": "ahora"
     },
     "rush": {
       "start": "Acelerar durante {{minutes}} minutos",

@@ -5,8 +5,8 @@ import { browser } from 'wxt/browser';
 import type { WatchActionRequest } from '../../src/shared/protocol';
 import { db } from '../../src/storage/db';
 import { IconButton } from '../../src/ui/Button';
-import { formatInterval } from '../../src/watch/format';
-import { isRushing, RUSH_MINUTES, RUSH_SECONDS, WATCH_INTERVALS, type Watch } from '../../src/watch/watch';
+import { formatDelay, formatInterval } from '../../src/watch/format';
+import { isLive, isRushing, RUSH_MINUTES, RUSH_SECONDS, WATCH_INTERVALS, watchAlarm, type Watch } from '../../src/watch/watch';
 
 const REFRESH_MS = 4000;
 
@@ -23,9 +23,19 @@ export function WatchPanel({ onClose }: { onClose: () => void }) {
   const { t, i18n } = useTranslation();
   const [watches, setWatches] = useState<Watch[]>();
   const [busy, setBusy] = useState<string>();
+  /** When each watch's timer fires next, by alarm name. */
+  const [due, setDue] = useState<Record<string, number>>({});
+  const [now, setNow] = useState(() => Date.now());
 
   const load = useCallback(async () => {
     setWatches((await db.watches.toArray()).sort((a, b) => b.createdAt - a.createdAt));
+    setDue(Object.fromEntries((await browser.alarms.getAll()).map((alarm) => [alarm.name, alarm.scheduledTime])));
+  }, []);
+
+  // The countdown to the next look ticks every second.
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
   }, []);
 
   // Checks happen in the background; the list follows them.
@@ -81,10 +91,14 @@ export function WatchPanel({ onClose }: { onClose: () => void }) {
           const looked = Math.max(watch.checkedAt ?? 0, last?.at ?? 0);
           const paces = [...new Set([...WATCH_INTERVALS, watch.everySeconds])].sort((a, b) => a - b);
           const running = watch.status === 'active';
-          const now = Date.now();
           const rushed = running && isRushing(watch, now);
           const waiting = running && (watch.retryAt ?? 0) > now;
           const clock = new Intl.DateTimeFormat(i18n.language, { timeStyle: 'short' });
+          const single = Boolean(watch.once);
+          // The next look on the timer. A page kept open is looked at as it changes; its timer reloads it. A rush reloads every few seconds.
+          const nextAt = running && !waiting && !rushed ? due[watchAlarm(watch.id)] : undefined;
+          const reloads = isLive(watch, now);
+          const next = nextAt === undefined ? undefined : nextAt <= now ? t('watch.delay.now') : formatDelay(t, Math.ceil((nextAt - now) / 1000));
           const Icon = watch.status === 'met' ? BellRing : watch.status === 'failed' ? CircleAlert : Eye;
           const tone = watch.status === 'met' ? 'text-success' : watch.status === 'failed' ? 'text-danger' : running ? 'text-accent' : 'text-faint';
           return (
@@ -100,7 +114,8 @@ export function WatchPanel({ onClose }: { onClose: () => void }) {
               </div>
               <p className="mt-2 text-xs leading-relaxed text-muted" data-testid="watch-state">
                 <span className={`font-medium ${tone}`}>{t(`watch.status.${watch.status}`)}</span>
-                {running && <> · {formatInterval(t, watch.everySeconds)}</>}
+                {running && !single && <> · {formatInterval(t, watch.everySeconds)}</>}
+                {next && <span data-testid="watch-next"> · {single ? t('watch.onceNext', { when: next }) : reloads ? t('watch.nextReload', { when: next }) : t('watch.next', { when: next })}</span>}
                 {rushed && <span className="font-medium text-warning"> · {t('watch.rush.on', { time: clock.format(watch.rushUntil) })}</span>}
                 {waiting && <span className="text-warning"> · {t('watch.retry', { time: clock.format(watch.retryAt) })}</span>}
                 {last && (
@@ -113,7 +128,7 @@ export function WatchPanel({ onClose }: { onClose: () => void }) {
                 )}
               </p>
               <div className="-mb-1 -mr-1 mt-1 flex items-center justify-end">
-                {(running || watch.status === 'paused') && (
+                {!single && (running || watch.status === 'paused') && (
                   <select
                     value={watch.everySeconds}
                     onChange={(event) => void act(watch, { seconds: Number(event.target.value) })}
@@ -131,7 +146,7 @@ export function WatchPanel({ onClose }: { onClose: () => void }) {
                   </select>
                 )}
                 {busy === watch.id && <Loader2 className="mr-1 mt-2 h-3.5 w-3.5 animate-spin text-faint" />}
-                {running && (
+                {running && !single && (
                   <IconButton
                     label={rushed ? t('watch.rush.stop') : t('watch.rush.start', { minutes: RUSH_MINUTES })}
                     // Reloading a page every few seconds is what sites take for a bot: the user says yes knowing that.
@@ -149,7 +164,8 @@ export function WatchPanel({ onClose }: { onClose: () => void }) {
                     <RefreshCw className="h-3.5 w-3.5" />
                   </IconButton>
                 )}
-                {running ? (
+                {/* A single look is only checked now or deleted; it leaves the list by itself once taken. */}
+                {single ? null : running ? (
                   <IconButton label={t('watch.pause')} onClick={() => void act(watch, 'pause')} disabled={Boolean(busy)} className="h-7 w-7">
                     <Pause className="h-3.5 w-3.5" />
                   </IconButton>

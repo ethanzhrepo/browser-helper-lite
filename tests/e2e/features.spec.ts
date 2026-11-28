@@ -80,8 +80,8 @@ function assistant(messages: ChatMessage[]): Reply {
     return say('Pressed both buttons.');
   }
   if (request.includes('FT-WATCH')) {
-    // "LIVE": the user named a pace.
-    const pace = request.includes('LIVE') ? { every_seconds: 10 } : {};
+    // "LIVE": the user named a pace. "ONCE": one look, in ten minutes.
+    const pace = request.includes('ONCE') ? { after_seconds: 600 } : request.includes('LIVE') ? { every_seconds: 10 } : {};
     if (!used('watch_page')) return say('I will keep an eye on it.', 'watch_page', { condition: 'The charger is back in stock', ...pace });
     return say(history.includes('rejected') || results.includes('did not want') ? 'I will not watch it.' : 'I am watching the page and will tell you.');
   }
@@ -425,6 +425,8 @@ test.describe.serial('research, tables, pictures and reading aloud', () => {
     const approval = panel.getByTestId('approval-card');
     await expect(approval).toContainText('Watch 127.0.0.1: The charger is back in stock', { timeout: 20_000 });
     await expect(approval).toContainText('without touching it');
+    // Chrome cannot ask before a tab closes, so the card says what ends the watch.
+    await expect(approval).toContainText('Closing this tab or quitting Chrome stops it.');
     // How often is the user's to say: five minutes unless they pick something else.
     await expect(approval.getByTestId('watch-pace')).toHaveValue('300');
     // One watch at a time: no "for this task", no "always on this site".
@@ -448,6 +450,8 @@ test.describe.serial('research, tables, pictures and reading aloud', () => {
     // The first look is taken right away, in a background tab that is closed again. The model is asked, and what it named is found in the page.
     await expect(item.getByTestId('watch-state')).toContainText('Watching · every 5 min', { timeout: 20_000 });
     await expect(item.getByTestId('watch-state')).toContainText('Still out of stock.', { timeout: 20_000 });
+    // When the next look is, counting down.
+    await expect(item.getByTestId('watch-next')).toHaveText(/^ · next check in (5|4) min$/);
     await expect.poll(() => context.pages().length).toBe(tabs);
     expect(server.watchRequests.length).toBe(asked + 1);
     expect(JSON.stringify(server.watchRequests.at(-1)!.messages)).toContain('Condition: The charger is back in stock');
@@ -539,6 +543,63 @@ test.describe.serial('research, tables, pictures and reading aloud', () => {
     await item.getByRole('button', { name: 'Delete' }).click();
     await expect(panel.getByTestId('watch-item')).toHaveCount(0);
     await panel.getByRole('button', { name: 'Back' }).click();
+  });
+
+  test('a single look later is taken once at its time, told in a notification, and leaves the list', async () => {
+    pages['/stock.html'] = stockPage('Out of stock');
+    const asked = server.watchRequests.length;
+    await ask(panel, 'FT-WATCH ONCE look at it again in ten minutes');
+    const approval = panel.getByTestId('approval-card');
+    // When, not how often: ten minutes, as asked; the user may pick another time.
+    await expect(approval.getByTestId('watch-pace')).toHaveValue('600', { timeout: 20_000 });
+    await expect(approval).toContainText('Look once');
+    await expect(approval).toContainText('read once at that time');
+    await approval.getByRole('button', { name: /Allow once/ }).click();
+    await expect(lastReply()).toContainText('I am watching the page and will tell you.', { timeout: 20_000 });
+    // One timer, no repeat, and no look before its time.
+    expect(await alarms()).toEqual(['watch:undefined']);
+    expect(server.watchRequests.length).toBe(asked);
+
+    await panel.getByTestId('open-watches').click();
+    const item = panel.getByTestId('watch-item');
+    await expect(item.getByTestId('watch-next')).toHaveText(/^ · looks once in (10|9) min$/);
+    // Only "Check now" and "Delete": no pace, no rush, no pause.
+    await expect(item.getByTestId('watch-pace')).toHaveCount(0);
+    await expect(item.getByTestId('watch-rush')).toHaveCount(0);
+    await expect(item.getByRole('button', { name: 'Pause' })).toHaveCount(0);
+
+    // Its time comes: the page is read once, the user is told, and the watch is gone.
+    await panel.evaluate(async () => {
+      const [alarm] = await chrome.alarms.getAll();
+      await chrome.alarms.create(alarm!.name, { when: Date.now() + 100 });
+    });
+    await expect(panel.getByTestId('watch-item')).toHaveCount(0, { timeout: 20_000 });
+    expect(server.watchRequests.length).toBe(asked + 1);
+    expect(await notifications()).toEqual(['watch']);
+    expect(await alarms()).toEqual([]);
+    expect(await storedWatches()).toEqual([]);
+    await panel.evaluate(() => new Promise<void>((resolve) => chrome.notifications.getAll((all) => Promise.all(Object.keys(all).map((id) => chrome.notifications.clear(id))).then(() => resolve()))));
+    await panel.getByRole('button', { name: 'Back' }).click();
+  });
+
+  test('closing the tab a watch was set up in deletes the watch and says so', async () => {
+    pages['/stock.html'] = stockPage('Out of stock');
+    const opened = await openSiteAndPanel(context, extensionId, `${server.origin}/stock.html`);
+    await ask(opened.panel, 'FT-WATCH tell me when it is back');
+    const approval = opened.panel.getByTestId('approval-card');
+    await expect(approval).toContainText('Closing this tab or quitting Chrome stops it.', { timeout: 20_000 });
+    await approval.getByRole('button', { name: /Allow once/ }).click();
+    await expect(opened.panel.getByTestId('assistant-message').last()).toContainText('I am watching the page and will tell you.', { timeout: 20_000 });
+    await expect.poll(async () => (await storedWatches()).length, { timeout: 20_000 }).toBe(1);
+
+    await opened.site.close();
+    await expect.poll(async () => (await storedWatches()).length, { timeout: 20_000 }).toBe(0);
+    expect(await alarms()).toEqual([]);
+    await expect.poll(notifications, { timeout: 10_000 }).toEqual(['watch']);
+    await panel.evaluate(() => new Promise<void>((resolve) => chrome.notifications.getAll((all) => Promise.all(Object.keys(all).map((id) => chrome.notifications.clear(id))).then(() => resolve()))));
+    await opened.panel.close().catch(() => undefined);
+    // The panel opened as a page works with the active tab: give it the shared site back for the tests that follow.
+    await site.bringToFront();
   });
 
   test('on a product page, what shoppers ask is one click away, and the shop\'s own figures lead the page text', async () => {

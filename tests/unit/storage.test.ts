@@ -137,6 +137,8 @@ describe('settings defaults and migration', () => {
       visionStrategy: 'auto',
       autoScreenshot: true,
       recordSteps: true,
+      watchStopsWithTab: true,
+      watchesSurviveRestart: false,
     });
     // Older settings with autoScreenshot: false migrate cleanly to visionStrategy: 'off'.
     expect(withDefaults({ agent: { autoScreenshot: false } }).agent).toMatchObject({ visionStrategy: 'off', autoScreenshot: false });

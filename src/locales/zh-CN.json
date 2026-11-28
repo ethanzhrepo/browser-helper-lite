@@ -483,6 +483,7 @@
         "sensitivePage": "这个页面涉及账户安全、密钥或支付，每次改动都会问你。",
         "unseen": "助手读不到这里画的内容，请看图确认。",
         "watch": "会在后台重新读取这个页面，只读不操作，最长 30 天。只有盯着的内容变了才会用到你的模型。",
+        "watchOnce": "到时会在后台读一次这个页面，只读不操作，然后通知你结果。",
         "social": "这会以你的名义在社交网站上操作（点赞、关注、发帖等）。"
       },
       "allowOnce": "允许一次",
@@ -634,6 +635,10 @@
     },
     "recordSteps": "保留截图用于回放",
     "recordStepsHint": "每一步之前存一张小截图，只存在这台设备上。登录、账户和支付页面不截。",
+    "watchStopsWithTab": "关闭标签页时停止盯页面",
+    "watchStopsWithTabHint": "在某个标签页里设置的盯页面，关掉这个标签页就删除。",
+    "watchesSurviveRestart": "重启 Chrome 后继续盯",
+    "watchesSurviveRestartHint": "关闭时，退出 Chrome 会删除所有盯页面。打开后会继续盯，但不再跟标签页绑定。",
     "commands": {
       "title": "已存的指令",
       "hint": "任务完成后可以存为指令，下次输入「/」加名字重跑。"
@@ -767,7 +772,8 @@
       "paused": "已暂停",
       "met": "发生了",
       "failed": "已停止：连续检查失败",
-      "expired": "满 30 天已结束"
+      "expired": "满 30 天已结束",
+      "done": "还没有"
     },
     "checkFailed": "检查失败：{{error}}",
     "checkNow": "立即检查",
@@ -780,9 +786,26 @@
       "failedTitle": "有一项盯着的页面停了",
       "failed": "{{site}} 连续几次没能检查：{{condition}}",
       "slowedTitle": "有一项盯着的页面放慢了",
-      "slowed": "{{site}} 要求验证或没打开，稍后再试：{{condition}}"
+      "slowed": "{{site}} 要求验证或没打开，稍后再试：{{condition}}",
+      "doneTitle": "还没有",
+      "done": "{{site}}：{{condition}}",
+      "onceFailedTitle": "没能查看",
+      "onceFailed": "{{site}} 没能打开查看：{{condition}}",
+      "missedTitle": "没能按时查看",
+      "missed": "到时 Chrome 没开，没能查看 {{site}}：{{condition}}",
+      "closedTitle": "已停止盯页面",
+      "closed": "标签页已关闭：{{condition}}"
     },
     "pace": "检查间隔",
+    "onceIn": "查看一次",
+    "onceNext": "{{when}}看一次",
+    "next": "下次检查：{{when}}",
+    "nextReload": "下次刷新：{{when}}",
+    "ends": {
+      "both": "关闭这个标签页或退出 Chrome 就会停止。",
+      "tab": "关闭这个标签页就会停止。",
+      "chrome": "退出 Chrome 就会停止。"
+    },
     "liveHint": "这个间隔下，页面会一直开在一个收起的标签组里，每 30 秒刷新一次。",
     "groupTitle": "盯着的页面",
     "interval": {
@@ -790,6 +813,12 @@
       "minutes": "每 {{n}} 分钟",
       "hours": "每 {{n}} 小时",
       "day": "每天"
+    },
+    "delay": {
+      "seconds": "{{n}} 秒后",
+      "minutes": "{{n}} 分钟后",
+      "hours": "{{n}} 小时后",
+      "now": "马上"
     },
     "rush": {
       "start": "急速 {{minutes}} 分钟",

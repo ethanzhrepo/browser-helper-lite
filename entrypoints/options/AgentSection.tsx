@@ -139,6 +139,23 @@ export function AgentSection({ settings }: { settings: Settings }) {
           hint={t('agentSettings.recordStepsHint')}
         />
       </Card>
+      <Card className="divide-y divide-line p-0 [&>*]:px-5 [&>*]:py-4" data-testid="watch-settings">
+        <h3 className="text-sm font-medium">{t('watch.title')}</h3>
+        <Toggle
+          id="watch-stops-with-tab"
+          checked={agent.watchStopsWithTab}
+          onChange={(watchStopsWithTab) => saveAgent({ watchStopsWithTab })}
+          label={t('agentSettings.watchStopsWithTab')}
+          hint={t('agentSettings.watchStopsWithTabHint')}
+        />
+        <Toggle
+          id="watches-survive-restart"
+          checked={agent.watchesSurviveRestart}
+          onChange={(watchesSurviveRestart) => saveAgent({ watchesSurviveRestart })}
+          label={t('agentSettings.watchesSurviveRestart')}
+          hint={t('agentSettings.watchesSurviveRestartHint')}
+        />
+      </Card>
       <Card className="p-5">
         <div className="space-y-3" data-testid="saved-commands">
         <div>

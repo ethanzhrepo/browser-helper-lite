@@ -28,7 +28,7 @@ import { listInstalledSkills } from '../skills/store';
 import { ipRegion } from '../shared/ip-region';
 import { userRegion, type UserRegion } from '../shared/region';
 import { saveShot } from '../storage/db';
-import { clampSeconds, WATCH_DAYS, type Watch } from '../watch/watch';
+import { clampDelay, clampSeconds, WATCH_DAYS, type Watch } from '../watch/watch';
 import { cropPreview, thumbnail } from './screenshot';
 import { isSensitivePage } from './sensitive';
 import { SCREENSHOT_WHY, screenshotReason } from './vision';
@@ -53,7 +53,7 @@ export interface RunnerDeps {
   onWaiting(task: AgentTask): void;
   saveSitePolicy(host: string, policy: SitePolicy): Promise<void>;
   /** Starts a watch on a page (the background holds the timers). */
-  createWatch(input: { url: string; title: string; condition: string; everySeconds: number }): Promise<Watch>;
+  createWatch(input: { url: string; title: string; condition: string; everySeconds: number; once?: boolean; tabId?: number }): Promise<Watch>;
   t: TFunction;
 }
 
@@ -1964,16 +1964,24 @@ export class AgentRunner {
       const problem = await this.ensurePageAccess(url);
       if (problem) return reject(problem);
     }
-    // The card offers this pace; the user may pick another there.
-    action.args = { ...action.args, url, every_seconds: clampSeconds(action.args.every_seconds) };
+    // A single look later, or a watch that repeats. The card offers this delay or pace; the user may pick another there.
+    const once = action.args.after_seconds !== undefined && action.args.after_seconds !== null;
+    action.args = once ? { ...action.args, url, after_seconds: clampDelay(action.args.after_seconds) } : { ...action.args, url, every_seconds: clampSeconds(action.args.every_seconds) };
     action.status = 'awaiting';
     const response = await this.waitFor({ kind: 'approval', actionId: action.id, risk: 1, reason: 'watch', site: host, target: clip(condition, 160), tool: action.tool });
     if (response.kind !== 'approval' || response.decision === 'deny') return reject('The user did not want this page watched. Do not ask again.');
     action.status = 'running';
     const title = url === tab.url ? (tab.title ?? '') : host;
+    if (once) {
+      const afterSeconds = clampDelay(response.everySeconds ?? action.args.after_seconds);
+      action.args = { ...action.args, after_seconds: afterSeconds };
+      // Tied to the tab the user set it up in: closing that tab can end it.
+      await this.deps.createWatch({ url, title, condition, everySeconds: afterSeconds, once: true, tabId: this.task.startTabId });
+      return `${host} will be read once, in ${afterSeconds} seconds, and the user gets a notification saying whether the condition holds; then the watch is removed by itself. Tell them it is set up, and that until then it is listed under the eye button at the top of the panel, where they can check now or delete it.`;
+    }
     const everySeconds = clampSeconds(response.everySeconds ?? action.args.every_seconds);
     action.args = { ...action.args, every_seconds: everySeconds };
-    const watch = await this.deps.createWatch({ url, title, condition, everySeconds });
+    const watch = await this.deps.createWatch({ url, title, condition, everySeconds, tabId: this.task.startTabId });
     return `Watching ${host}: it is checked every ${watch.everySeconds} seconds for up to ${WATCH_DAYS} days, and the user gets a notification when the condition holds. Tell them it is set up, and that watches are listed under the eye button at the top of the panel, where they can change the pace, pause or delete them.`;
   }
 

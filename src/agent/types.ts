@@ -172,7 +172,7 @@ export type ApprovalDecision = 'allowOnce' | 'allowTask' | 'allowSite' | 'deny';
 
 export type WaitResponse =
   /** `actionId` names the action the user saw, so an answer never applies to another one. */
-  | { kind: 'approval'; actionId: string; decision: ApprovalDecision; /** For a watch: how often to look, as the user chose on the card. */ everySeconds?: number }
+  | { kind: 'approval'; actionId: string; decision: ApprovalDecision; /** For a watch: how often to look (or, for a single look, how long until it), as the user chose on the card. */ everySeconds?: number }
   | { kind: 'answer'; text: string }
   | { kind: 'continue' }
   | { kind: 'permission'; granted: boolean };

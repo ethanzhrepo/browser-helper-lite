@@ -87,6 +87,10 @@ export interface AgentSettings {
   autoScreenshot: boolean;
   /** Keep a small picture of the page before each step, so a task can be replayed. Stored on this device only. */
   recordSteps: boolean;
+  /** Closing the tab a watch was set up in deletes the watch, so none pile up in the background. */
+  watchStopsWithTab: boolean;
+  /** Watches go on after Chrome is quit and opened again (no longer tied to a tab). Off: quitting Chrome deletes them all. */
+  watchesSurviveRestart: boolean;
 }
 
 export type SearchEngineSetting = 'google' | 'bing' | 'duckduckgo' | 'custom';

@@ -46,6 +46,10 @@ export const assistantTools = {
       condition: z.string().describe('What must be true on the page, in the user\'s words and language, e.g. "The price of the 65W charger is under $20"'),
       url: url.optional().describe('The page to watch; the current tab when left out'),
       every_seconds: z.number().optional().describe('Seconds between checks when the user named a pace (e.g. 10, or 3600 for hourly); leave out otherwise. The user can change it when confirming.'),
+      after_seconds: z
+        .number()
+        .optional()
+        .describe('Only for a single look later ("check this again in 10 minutes"): seconds until that look. The page is read once, the user is told whether the condition holds, and the watch is removed. Leave out for a watch that repeats.'),
     }),
   }),
   research_pages: tool({

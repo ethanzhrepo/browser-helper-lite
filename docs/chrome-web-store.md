@@ -53,7 +53,7 @@ pnpm store:assets   # docs/store/ 下的截图和宣传图（先 pnpm screenshot
 > On a product page, compare prices at other stores by what you would pay delivered, sum up the reviews, find what owners say on forums, or check whether a discount is real. It never places an order.
 >
 > RESEARCH AND WATCHES
-> Read a dozen sources side by side and compare them in a table you can export as CSV. Watch a page ("tell me when this drops below $20") and get a notification when it changes.
+> Read a dozen sources side by side and compare them in a table you can export as CSV. Watch a page ("tell me when this drops below $20") and get a notification when it changes, or have it looked at once, later ("check this in 10 minutes").
 >
 > SKILLS
 > Eighteen built-in skills for shopping, reading, filling in forms and more, in the open Agent Skills format. Write your own or install one, then call it by name after a slash.
@@ -85,7 +85,7 @@ pnpm store:assets   # docs/store/ 下的截图和宣传图（先 pnpm screenshot
 > 在商品页一键比价（按到手价）、汇总评价、查看论坛上的真实口碑、判断折扣真假。它不会替你下单。
 >
 > 调研与盯页面
-> 同时阅读十几个来源，整理成可导出 CSV 的对比表。盯住一个页面（"降到 100 元以下告诉我"），有变化时通知你。
+> 同时阅读十几个来源，整理成可导出 CSV 的对比表。盯住一个页面（"降到 100 元以下告诉我"），有变化时通知你；也可以过一会儿只看一次（"10 分钟后帮我看看"）。
 >
 > 技能
 > 内置 18 个技能，涵盖购物、阅读、填表等，采用开放的 Agent Skills 格式。可以自己写，也可以安装别人的，输入斜杠加名称即可调用。
