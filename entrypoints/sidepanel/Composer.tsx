@@ -167,6 +167,11 @@ export function Composer(props: {
   const menuOpen = items.length > 0;
 
   useEffect(() => setActiveIndex(0), [commandQuery, mentionQuery]);
+  // The menu scrolls when it is longer than the panel allows: keep the highlighted entry in view as the arrow keys move it.
+  const menuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    menuRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
+  }, [activeIndex, menuOpen]);
 
   const select = (item: MenuItem) => {
     if (item.kind === 'command') {
@@ -224,8 +229,10 @@ export function Composer(props: {
     <div className="relative mx-auto w-full max-w-3xl">
       {menuOpen && (
         <div
+          ref={menuRef}
           role="listbox"
-          className="absolute bottom-full left-0 right-0 z-10 mb-2 animate-fade-in overflow-hidden rounded-xl border border-line bg-surface p-1 shadow-float"
+          data-testid="composer-menu"
+          className="absolute bottom-full left-0 right-0 z-10 mb-2 max-h-[min(26rem,55vh)] animate-fade-in overflow-y-auto overscroll-contain rounded-xl border border-line bg-surface p-1 shadow-float"
         >
           {items.map((item, index) => (
             <Fragment key={item.kind === 'command' ? item.command.id : item.kind === 'saved' ? `saved-${item.saved.id}` : item.kind === 'skill' ? `skill-${item.skill.name}` : item.kind === 'mention' ? item.target : `tab-${item.tab.id}`}>

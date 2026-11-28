@@ -104,6 +104,15 @@ test('connect a provider, attach page context and stream a reply', async () => {
   for (const label of ['Summarize', 'Translate', 'Explain', 'Extract tables']) {
     await expect(panel.getByRole('option', { name: new RegExp(label) })).toBeVisible();
   }
+  // Commands and skills are more than the panel can show: the menu stays on screen and scrolls,
+  // and the arrow keys bring the entry they pick into view (up from the first wraps to the last).
+  const menu = panel.getByTestId('composer-menu');
+  expect((await menu.boundingBox())!.y).toBeGreaterThanOrEqual(0);
+  expect(await menu.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+  await input.press('ArrowUp');
+  await expect(menu.getByRole('option').last()).toHaveAttribute('aria-selected', 'true');
+  await expect.poll(() => menu.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  await expect(menu.getByRole('option').last()).toBeInViewport();
   await input.fill('@sel');
   await input.press('Enter');
   await expect(panel.getByText(/“Roaming in the US is included with Plan…”/)).toBeVisible();
