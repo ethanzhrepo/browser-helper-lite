@@ -1,8 +1,8 @@
-import { AlertTriangle, ArrowDown, ArrowUp, Brain, Check, ChevronRight, Copy, FileText, Pencil, RotateCcw, Settings2, Square, TextQuote, Volume2, VolumeX } from 'lucide-react';
+import { AlertTriangle, ArrowDown, ArrowUp, Brain, Check, ChevronRight, Copy, FileText, Pencil, RotateCcw, Settings2, Square, TextQuote, Volume2, VolumeX, X } from 'lucide-react';
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ACTIVE_STATUSES, type AgentClientMessage, type AgentTask } from '../../src/agent/types';
-import type { ContextSnapshot, ErrorInfo, MessageRecord, Usage } from '../../src/shared/types';
+import type { ContextSnapshot, ErrorInfo, MessageImage, MessageRecord, Usage } from '../../src/shared/types';
 import { Button, IconButton } from '../../src/ui/Button';
 import { errorSummary, isSettingsError } from '../../src/ui/errors';
 import { Markdown, PicturesContext, usePictures } from '../../src/ui/Markdown';
@@ -173,7 +173,17 @@ function ContextChip({ context }: { context: ContextSnapshot }) {
 function UserMessage({ message, onEdit }: { message: MessageRecord; onEdit?: (text: string) => void }) {
   const { t } = useTranslation();
   const [draft, setDraft] = useState<string>();
+  const [preview, setPreview] = useState<MessageImage>();
   const editorRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    if (!preview) return;
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') setPreview(undefined);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [preview]);
 
   useLayoutEffect(() => {
     const el = editorRef.current;
@@ -203,17 +213,59 @@ function UserMessage({ message, onEdit }: { message: MessageRecord; onEdit?: (te
   return (
     <div className="group flex animate-fade-in flex-col items-end gap-1.5" data-testid="user-message">
       {message.contexts?.map((context) => <ContextChip key={`${context.kind}-${context.capturedAt}`} context={context} />)}
-      {message.images?.map((image, index) => (
-        // Our own screenshot, as a data URL: nothing is loaded.
-        <img
-          key={index}
-          src={`data:image/jpeg;base64,${image.data}`}
-          alt={image.title ?? ''}
-          title={image.url}
-          data-testid="message-image"
-          className="max-h-56 max-w-[88%] rounded-xl border border-line object-contain shadow-soft"
-        />
-      ))}
+      {message.images && message.images.length > 0 && (
+        <div
+          className={
+            message.images.length === 1
+              ? 'flex max-w-[88%] justify-end'
+              : 'flex max-w-[88%] flex-wrap justify-end gap-1.5'
+          }
+        >
+          {message.images.map((image, index) => (
+            // Our own screenshot or uploaded picture, as a data URL: nothing is loaded from the network.
+            <button
+              key={index}
+              type="button"
+              onClick={() => setPreview(image)}
+              aria-label={image.title ?? t('message.image')}
+              title={image.url ?? image.title}
+              className="overflow-hidden rounded-xl border border-line bg-surface shadow-soft transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              <img
+                src={`data:image/jpeg;base64,${image.data}`}
+                alt={image.title ?? ''}
+                data-testid="message-image"
+                className={message.images!.length === 1 ? 'block max-h-56 max-w-full object-contain' : 'block h-24 w-24 object-cover'}
+              />
+            </button>
+          ))}
+        </div>
+      )}
+      {preview && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={preview.title ?? t('message.image')}
+          data-testid="image-preview-dialog"
+          onClick={() => setPreview(undefined)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-[2px]"
+        >
+          <button
+            type="button"
+            aria-label={t('common.dismiss')}
+            onClick={() => setPreview(undefined)}
+            className="absolute right-3 top-3 flex h-8 w-8 items-center justify-center rounded-full bg-black/60 text-white hover:bg-black/80"
+          >
+            <X className="h-4 w-4" />
+          </button>
+          <img
+            src={`data:image/jpeg;base64,${preview.data}`}
+            alt={preview.title ?? ''}
+            onClick={(event) => event.stopPropagation()}
+            className="max-h-full max-w-full rounded-xl object-contain shadow-float"
+          />
+        </div>
+      )}
       {draft === undefined ? (
         <>
           <div className="max-w-[88%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-accent-soft px-3.5 py-2 text-sm leading-relaxed text-fg">

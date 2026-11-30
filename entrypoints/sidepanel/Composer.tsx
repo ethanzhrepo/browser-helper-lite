@@ -8,6 +8,7 @@ import {
   Gauge,
   Globe,
   Hand,
+  ImagePlus,
   Loader2,
   Mic,
   Plus,
@@ -20,8 +21,9 @@ import {
   ZapOff,
   type LucideIcon,
 } from 'lucide-react';
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
+import { extractFiles, extractPastedImages, MAX_MESSAGE_IMAGES } from '../../src/browser/image';
 import type { ActiveTab } from '../../src/browser/page-context';
 import { matchCommands, type SlashCommand } from '../../src/chat/commands';
 import type { AgentMode, ContextKind, ContextSnapshot, MessageImage, ReasoningEffort, SavedCommand } from '../../src/shared/types';
@@ -104,8 +106,13 @@ export function Composer(props: {
   /** Pages of other tabs attached with @. */
   tabContexts: ContextSnapshot[];
   onRemoveTabContext: (url: string) => void;
-  /** Parts of the page marked to ask about. */
+  /** Parts of the page marked or pictures uploaded/pasted to ask about. */
   images: MessageImage[];
+  /** Whether the current model (or configured vision slot) can read images. */
+  canAttachImages: boolean;
+  onAddImages: (files: File[]) => void;
+  onImagesUnsupported: () => void;
+  onImageLimit: () => void;
   onPickRegion: () => void;
   onRemoveImage: (index: number) => void;
   onSend: () => void;
@@ -120,6 +127,9 @@ export function Composer(props: {
   const { t } = useTranslation();
   const { text, onTextChange, busy, disabled } = props;
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const dragDepth = useRef(0);
+  const [draggingFiles, setDraggingFiles] = useState(false);
   const [caret, setCaret] = useState(0);
   const [activeIndex, setActiveIndex] = useState(0);
   const [dismissedFor, setDismissedFor] = useState<string>();
@@ -219,11 +229,77 @@ export function Composer(props: {
     }
   };
 
+  const imagesBlocked = props.images.length > 0 && !props.canAttachImages;
+  const atImageLimit = props.images.length >= MAX_MESSAGE_IMAGES;
   const adding = busy && Boolean(props.canAdd);
   const canSend = adding
     ? !disabled && Boolean(text.trim())
-    : !disabled && !busy && Boolean(text.trim() || props.selection || props.includePage || props.tabContexts.length > 0 || props.images.length > 0);
+    : !disabled &&
+      !busy &&
+      !imagesBlocked &&
+      Boolean(text.trim() || props.selection || props.includePage || props.tabContexts.length > 0 || props.images.length > 0);
   const listening = props.voice.state === 'listening';
+
+  const hasDraggedFiles = (data: DataTransfer | null | undefined) => Boolean(data && Array.from(data.types).includes('Files'));
+
+  const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    if (disabled) return;
+    const files = extractPastedImages(event.clipboardData);
+    if (files.length === 0) return;
+    event.preventDefault();
+    if (!props.canAttachImages) {
+      props.onImagesUnsupported();
+      return;
+    }
+    props.onAddImages(files);
+  };
+
+  const onDragEnter = (event: DragEvent<HTMLDivElement>) => {
+    if (disabled || !hasDraggedFiles(event.dataTransfer)) return;
+    event.preventDefault();
+    dragDepth.current += 1;
+    setDraggingFiles(true);
+  };
+
+  const onDragOver = (event: DragEvent<HTMLDivElement>) => {
+    if (disabled || !hasDraggedFiles(event.dataTransfer)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+  };
+
+  const onDragLeave = (event: DragEvent<HTMLDivElement>) => {
+    if (!draggingFiles) return;
+    dragDepth.current = Math.max(0, dragDepth.current - 1);
+    if (dragDepth.current === 0 || !event.currentTarget.contains(event.relatedTarget as Node | null)) {
+      dragDepth.current = 0;
+      setDraggingFiles(false);
+    }
+  };
+
+  const onDrop = (event: DragEvent<HTMLDivElement>) => {
+    dragDepth.current = 0;
+    setDraggingFiles(false);
+    if (disabled) return;
+    const files = extractFiles(event.dataTransfer);
+    if (files.length === 0) return;
+    event.preventDefault();
+    if (!props.canAttachImages) {
+      props.onImagesUnsupported();
+      return;
+    }
+    props.onAddImages(files);
+  };
+
+  const uploadLabel = !props.canAttachImages
+    ? t('composer.imagesUnsupported')
+    : atImageLimit
+      ? t('composer.imageLimit', { max: MAX_MESSAGE_IMAGES })
+      : t('composer.addImages', { max: MAX_MESSAGE_IMAGES });
+  const regionLabel = !props.canAttachImages
+    ? t('composer.imagesUnsupported')
+    : atImageLimit
+      ? t('composer.imageLimit', { max: MAX_MESSAGE_IMAGES })
+      : t('composer.pickRegion');
 
   return (
     <div className="relative mx-auto w-full max-w-3xl">
@@ -295,8 +371,38 @@ export function Composer(props: {
       <div
         className={`rounded-2xl p-px shadow-card transition-colors ${busy ? 'brand-border' : 'bg-line focus-within:bg-accent/45'}`}
         data-mode={props.mode}
+        onDragEnter={onDragEnter}
+        onDragOver={onDragOver}
+        onDragLeave={onDragLeave}
+        onDrop={onDrop}
       >
-        <div className="rounded-[15px] bg-surface">
+        <div className="relative rounded-[15px] bg-surface">
+          {draggingFiles && (
+            <div
+              data-testid="image-drop-overlay"
+              className={`pointer-events-none absolute inset-0 z-10 flex items-center justify-center gap-2 rounded-[15px] border-2 border-dashed px-4 text-center text-xs font-medium backdrop-blur-[2px] ${
+                props.canAttachImages ? 'border-accent bg-surface/90 text-accent' : 'border-warning bg-surface/90 text-warning'
+              }`}
+            >
+              <ImagePlus className="h-4 w-4 shrink-0" />
+              <span>{props.canAttachImages ? t('composer.dropImages') : t('composer.imagesUnsupportedShort')}</span>
+            </div>
+          )}
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*"
+            multiple
+            tabIndex={-1}
+            aria-hidden="true"
+            data-testid="image-input"
+            className="hidden"
+            onChange={(event) => {
+              const files = event.currentTarget.files ? Array.from(event.currentTarget.files) : [];
+              event.currentTarget.value = '';
+              if (files.length > 0) props.onAddImages(files);
+            }}
+          />
           <div className="flex flex-wrap gap-1.5 px-3 pt-3">
             <PageChip tab={props.tab} access={props.access} included={props.includePage} onToggle={props.onTogglePage} />
             {props.tabContexts.map((context) => (
@@ -337,7 +443,8 @@ export function Composer(props: {
               <span key={`${index}-${image.data.length}`} data-testid="image-chip" className="relative animate-fade-in">
                 <img
                   src={`data:image/jpeg;base64,${image.data}`}
-                  alt={t('composer.imageAlt', { site: hostOf(image.url ?? '') })}
+                  alt={image.url ? t('composer.imageAlt', { site: hostOf(image.url) }) : (image.title ?? t('message.image'))}
+                  title={image.title ?? (image.url ? hostOf(image.url) : undefined)}
                   className="h-12 max-w-32 rounded-lg border border-accent/25 object-cover"
                 />
                 <button
@@ -350,6 +457,11 @@ export function Composer(props: {
                 </button>
               </span>
             ))}
+            {props.images.length >= 2 && (
+              <span data-testid="image-count" className="self-end pb-0.5 text-[11px] tabular-nums text-faint">
+                {props.images.length}/{MAX_MESSAGE_IMAGES}
+              </span>
+            )}
             {props.selection && (
               <span className="flex max-w-full animate-fade-in items-center gap-1.5 rounded-full border border-accent/25 bg-accent-soft py-1 pl-2.5 pr-1.5 text-xs text-accent">
                 <TextQuote className="h-3.5 w-3.5 shrink-0" />
@@ -386,6 +498,7 @@ export function Composer(props: {
             }}
             onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
             onKeyDown={onKeyDown}
+            onPaste={onPaste}
             className="block min-h-[44px] w-full resize-none bg-transparent px-3.5 py-2.5 text-sm leading-relaxed text-fg outline-none placeholder:text-faint"
           />
           <div className="flex items-center justify-between gap-2 px-2.5 pb-2.5">
@@ -396,12 +509,37 @@ export function Composer(props: {
             <div className="flex shrink-0 items-center gap-1.5">
               <button
                 type="button"
+                data-testid="upload-image"
+                data-supported={props.canAttachImages ? 'true' : 'false'}
+                onClick={() => {
+                  if (!props.canAttachImages) return props.onImagesUnsupported();
+                  if (atImageLimit) return props.onImageLimit();
+                  fileInputRef.current?.click();
+                }}
+                disabled={disabled}
+                aria-label={uploadLabel}
+                title={uploadLabel}
+                className={`flex h-8 w-8 items-center justify-center rounded-full text-muted transition-colors hover:bg-hover hover:text-fg disabled:opacity-45 ${
+                  !props.canAttachImages || atImageLimit ? 'opacity-45' : ''
+                }`}
+              >
+                <ImagePlus className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
                 data-testid="pick-region"
-                onClick={props.onPickRegion}
+                data-supported={props.canAttachImages ? 'true' : 'false'}
+                onClick={() => {
+                  if (!props.canAttachImages) return props.onImagesUnsupported();
+                  if (atImageLimit) return props.onImageLimit();
+                  props.onPickRegion();
+                }}
                 disabled={disabled || !props.tab || props.access === 'none' || props.access === 'restricted'}
-                aria-label={t('composer.pickRegion')}
-                title={t('composer.pickRegion')}
-                className="flex h-8 w-8 items-center justify-center rounded-full text-muted transition-colors hover:bg-hover hover:text-fg disabled:opacity-45"
+                aria-label={regionLabel}
+                title={regionLabel}
+                className={`flex h-8 w-8 items-center justify-center rounded-full text-muted transition-colors hover:bg-hover hover:text-fg disabled:opacity-45 ${
+                  !props.canAttachImages || atImageLimit ? 'opacity-45' : ''
+                }`}
               >
                 <ScanSearch className="h-4 w-4" />
               </button>

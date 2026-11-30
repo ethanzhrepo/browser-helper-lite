@@ -6,6 +6,7 @@ import { checkWatch, createWatch, onBrowserStart, stopWatchesOfTabs, type CheckD
 import { updateSettings } from '../../src/storage/settings';
 import { newTextNote, viewText } from '../../src/agent/prompt';
 import { describeProduct, productFromJsonLd } from '../../src/browser/product';
+import { ImageImportError, importImageFiles, isSupportedImageFile, MAX_MESSAGE_IMAGES } from '../../src/browser/image';
 import { regionSize } from '../../src/browser/region';
 import { buildHistory, renderUserMessage } from '../../src/chat/prompt';
 import type { MessageImage } from '../../src/shared/types';
@@ -87,6 +88,41 @@ describe('pictures attached to a message', () => {
     const text = renderUserMessage({ content: 'What is this?', images: [image] });
     expect(text).toBe('<attached_image size="300x120" from="https://shop.example/&quot;x&quot;" />\n\nWhat is this?');
     expect(text).not.toContain(image.data);
+    const local: MessageImage = { data: 'aGVsbG8=', mediaType: 'image/jpeg', width: 640, height: 480, title: 'photo.png' };
+    expect(renderUserMessage({ content: 'Describe', images: [local] })).toBe('<attached_image size="640x480" />\n\nDescribe');
+  });
+
+  it('validates uploaded image files and enforces the 10-image limit per message', async () => {
+    expect(MAX_MESSAGE_IMAGES).toBe(10);
+    expect(isSupportedImageFile({ type: 'image/png', name: 'a.png' })).toBe(true);
+    expect(isSupportedImageFile({ type: 'image/webp', name: 'a.webp' })).toBe(true);
+    expect(isSupportedImageFile({ type: '', name: 'photo.JPG' })).toBe(true);
+    expect(isSupportedImageFile({ type: 'image/svg+xml', name: 'icon.svg' })).toBe(false);
+    expect(isSupportedImageFile({ type: 'application/pdf', name: 'doc.pdf' })).toBe(false);
+    expect(isSupportedImageFile({ type: '', name: 'notes.txt' })).toBe(false);
+
+    const makeFile = (name: string, type = 'image/png') => new File(['x'], name, { type });
+    const twelve = Array.from({ length: 12 }, (_, i) => makeFile(`img-${i}.png`));
+    let converted = 0;
+    const fakeConvert = async (file: File): Promise<MessageImage> => {
+      converted++;
+      if (file.name === 'big.png') throw new ImageImportError('tooLarge');
+      if (file.name === 'broken.png') throw new ImageImportError('decode');
+      return { data: 'aGVsbG8=', mediaType: 'image/jpeg', width: 100, height: 80, title: file.name };
+    };
+
+    const capped = await importImageFiles(twelve, MAX_MESSAGE_IMAGES, fakeConvert);
+    expect(capped.images).toHaveLength(10);
+    expect(capped.limitReached).toBe(true);
+    expect(converted).toBe(10);
+
+    const mixed = await importImageFiles(
+      [makeFile('note.txt', 'text/plain'), makeFile('big.png'), makeFile('broken.png'), makeFile('ok1.png'), makeFile('ok2.png'), makeFile('ok3.png')],
+      2,
+      fakeConvert,
+    );
+    expect(mixed.images.map((m) => m.title)).toEqual(['ok1.png', 'ok2.png']);
+    expect(mixed).toMatchObject({ limitReached: true, unsupported: 1, tooLarge: 1, failed: 1 });
   });
 
   it('is stored with the message, exported, and erased with it', async () => {

@@ -2,7 +2,8 @@ import { APICallError } from 'ai';
 import { describe, expect, it } from 'vitest';
 import { COMPACT_SCREEN_EDGE, screenSize } from '../../src/agent/screenshot';
 import { screenshotReason } from '../../src/agent/vision';
-import { rejectsImages, seesImages } from '../../src/providers/vision';
+import { rejectsImages, seesImages, visionModeFor } from '../../src/providers/vision';
+import { defaultSettings } from '../../src/storage/settings';
 
 const none = { drawn: 0, frames: 0, pictures: 0, unlabeled: 0 };
 const page = { elements: 12, textChars: 2000 };
@@ -70,6 +71,65 @@ describe('which models read images', () => {
     expect(rejectsImages(refusal(400, '{"error":{"message":"max_tokens is too large"}}'))).toBe(false);
     expect(rejectsImages(refusal(500, 'image'))).toBe(false);
     expect(rejectsImages(new Error('image'))).toBe(false);
+  });
+
+  it('resolves vision mode from chat model, vision slot, and screenshots override', () => {
+    const base = defaultSettings();
+    const withConnections = {
+      ...base,
+      connections: [
+        { id: 'ds', vendor: 'deepseek' as const, name: 'DeepSeek', baseURL: 'https://api.deepseek.com', models: ['deepseek-chat', 'deepseek-v4.1-flash'], createdAt: 1, updatedAt: 1 },
+        { id: 'oai', vendor: 'openai' as const, name: 'OpenAI', baseURL: 'https://api.openai.com/v1', models: ['gpt-4o'], createdAt: 1, updatedAt: 1 },
+      ],
+    };
+
+    // Pure-text DeepSeek without a vision slot cannot read images.
+    expect(visionModeFor({ ...withConnections, slots: { chat: { connectionId: 'ds', modelId: 'deepseek-chat' } } })).toBe('none');
+    // Adding a separate vision slot enables image reading via the vision model.
+    expect(
+      visionModeFor({
+        ...withConnections,
+        slots: { chat: { connectionId: 'ds', modelId: 'deepseek-chat' }, vision: { connectionId: 'oai', modelId: 'gpt-4o' } },
+      }),
+    ).toBe('separate');
+    // Multimodal DeepSeek Flash or GPT-4o reads images directly.
+    expect(visionModeFor({ ...withConnections, slots: { chat: { connectionId: 'ds', modelId: 'deepseek-v4.1-flash' } } })).toBe('main');
+    expect(visionModeFor({ ...withConnections, slots: { chat: { connectionId: 'oai', modelId: 'gpt-4o' } } })).toBe('main');
+    // Explicit screenshots setting overrides name detection.
+    expect(
+      visionModeFor({
+        ...withConnections,
+        slots: { chat: { connectionId: 'ds', modelId: 'deepseek-chat' } },
+        agent: { ...base.agent, screenshots: 'main' },
+      }),
+    ).toBe('main');
+    expect(
+      visionModeFor({
+        ...withConnections,
+        slots: { chat: { connectionId: 'oai', modelId: 'gpt-4o' } },
+        agent: { ...base.agent, screenshots: 'vision' },
+      }),
+    ).toBe('none');
+    // A stale vision slot referencing a deleted connection does not count.
+    expect(
+      visionModeFor({
+        ...withConnections,
+        slots: { chat: { connectionId: 'ds', modelId: 'deepseek-chat' }, vision: { connectionId: 'deleted', modelId: 'gpt-4o' } },
+      }),
+    ).toBe('none');
+    // Runtime refusal falls back to the separate vision slot or none.
+    expect(
+      visionModeFor(
+        { ...withConnections, slots: { chat: { connectionId: 'oai', modelId: 'gpt-4o' } } },
+        { imagesRejected: true },
+      ),
+    ).toBe('none');
+    expect(
+      visionModeFor(
+        { ...withConnections, slots: { chat: { connectionId: 'oai', modelId: 'gpt-4o' }, vision: { connectionId: 'oai', modelId: 'gpt-4o' } } },
+        { imagesRejected: true },
+      ),
+    ).toBe('separate');
   });
 });
 

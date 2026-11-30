@@ -5,6 +5,7 @@ import { browser } from 'wxt/browser';
 import { ACTIVE_STATUSES, type AgentTask } from '../../src/agent/types';
 import { useAgentTasks } from '../../src/agent/useAgentTasks';
 import { capturePage, captureSelection, isProductPage, type ActiveTab } from '../../src/browser/page-context';
+import { importImageFiles, MAX_MESSAGE_IMAGES } from '../../src/browser/image';
 import { takePanelRequest, watchPanelRequests } from '../../src/browser/panel-requests';
 import { captureRegion, pickRegion } from '../../src/browser/region';
 import { openPanel, panelTabOf } from '../../src/browser/side-panel';
@@ -13,6 +14,7 @@ import { useConversation } from '../../src/chat/useConversation';
 import { useTabConversation } from '../../src/chat/useTabConversation';
 import { isRestrictedUrl, requestHostAccess } from '../../src/permissions/hosts';
 import type { AgentMode, ContextKind, ContextSnapshot, ErrorInfo, Locale, MessageImage, MessageRecord, ReasoningEffort, SavedCommand } from '../../src/shared/types';
+import { visionModeFor } from '../../src/shared/vision';
 import { enabledSkills, type Skill } from '../../src/skills/skills';
 import { skillTitle } from '../../src/skills/titles';
 import { useInstalledSkills } from '../../src/skills/useInstalledSkills';
@@ -41,8 +43,11 @@ import { ModelSwitcher } from './ModelSwitcher';
 import { OtherTasksBar } from './OtherTasksBar';
 import { WatchPanel } from './WatchPanel';
 
-/** Pictures one message can carry. */
-const MAX_IMAGES = 4;
+interface Notice {
+  text: string;
+  kind?: 'noVision';
+  action?: { label: string; onClick: () => void };
+}
 
 /** A side panel belongs to one tab (§4.7); opened as a page (in tests), the panel follows the active tab. */
 const ownTab = panelTabOf(location.href) !== undefined;
@@ -64,12 +69,26 @@ export function App() {
   const [text, setText] = useState('');
   const [includePage, setIncludePage] = useState(false);
   const [selection, setSelection] = useState<ContextSnapshot>();
-  const [notice, setNotice] = useState<string>();
+  const [notice, setNotice] = useState<Notice>();
   const [pendingTaskId, setPendingTaskId] = useState<string>();
   /** Pages of other tabs attached with @. */
   const [tabContexts, setTabContexts] = useState<ContextSnapshot[]>([]);
-  /** Parts of the page marked to ask about. */
+  /** Parts of the page marked or pictures uploaded/pasted to ask about. */
   const [images, setImages] = useState<MessageImage[]>([]);
+  const imagesRef = useRef(images);
+  imagesRef.current = images;
+  const visionMode = settings ? visionModeFor(settings) : 'none';
+  const canAttachImages = Boolean(chatSlot) && visionMode !== 'none';
+  const showNotice = (text: string, options?: Omit<Notice, 'text'>) => setNotice({ text, ...options });
+  const showNoVisionNotice = () =>
+    showNotice(t('composer.imagesUnsupported'), {
+      kind: 'noVision',
+      action: { label: t('agentSettings.setVisionModel'), onClick: () => openOptions('models') },
+    });
+
+  useEffect(() => {
+    if (canAttachImages && notice?.kind === 'noVision') setNotice(undefined);
+  }, [canAttachImages, notice?.kind]);
   const installedSkills = useInstalledSkills();
   /** Skills chosen for the request in the box, with what to call them on the chip. */
   const [picked, setPicked] = useState<{ name: string; label: string }[]>([]);
@@ -158,7 +177,7 @@ export function App() {
     return requestHostAccess(tab.url);
   };
 
-  const accessNotice = () => setNotice(access === 'missing' ? t('context.accessDenied') : t('context.unavailable'));
+  const accessNotice = () => showNotice(access === 'missing' ? t('context.accessDenied') : t('context.unavailable'));
 
   const attachPage = async () => {
     if (await ensureAccess()) setIncludePage(true);
@@ -171,11 +190,35 @@ export function App() {
       const snapshot = await captureSelection(tab);
       if (snapshot) setSelection(snapshot);
       else if (fallbackToPage) setIncludePage(true);
-      else setNotice(t('context.noSelection'));
+      else showNotice(t('context.noSelection'));
     } catch (error) {
       console.error(error);
-      setNotice(t('context.captureFailed'));
+      showNotice(t('context.captureFailed'));
     }
+  };
+
+  /** Adds uploaded, pasted, or dropped images up to MAX_MESSAGE_IMAGES. */
+  const addImages = async (files: File[]) => {
+    if (files.length === 0) return;
+    if (!canAttachImages) return showNoVisionNotice();
+    const available = Math.max(0, MAX_MESSAGE_IMAGES - imagesRef.current.length);
+    const result = await importImageFiles(files, available);
+    let overflow = result.limitReached;
+    if (result.images.length > 0) {
+      const room = Math.max(0, MAX_MESSAGE_IMAGES - imagesRef.current.length);
+      if (result.images.length > room) overflow = true;
+      const accepted = result.images.slice(0, room);
+      if (accepted.length > 0) {
+        imagesRef.current = [...imagesRef.current, ...accepted];
+        setImages((previous) => [...previous, ...accepted].slice(0, MAX_MESSAGE_IMAGES));
+        setFocusKey((key) => key + 1);
+      }
+    }
+    if (overflow) showNotice(t('composer.imageLimit', { max: MAX_MESSAGE_IMAGES }));
+    else if (result.tooLarge > 0) showNotice(t('composer.imageTooLarge'));
+    else if (result.unsupported > 0) showNotice(t('composer.imageUnsupportedType'));
+    else if (result.failed > 0) showNotice(t('composer.imageReadFailed'));
+    else if (result.images.length > 0) setNotice(undefined);
   };
 
   /**
@@ -184,18 +227,25 @@ export function App() {
    * screenshot whatever the site access.
    */
   const askAboutRegion = async (granted = false) => {
+    if (!canAttachImages) return showNoVisionNotice();
+    if (imagesRef.current.length >= MAX_MESSAGE_IMAGES) return showNotice(t('composer.imageLimit', { max: MAX_MESSAGE_IMAGES }));
     if (!tab) return accessNotice();
     if (!granted && !(await ensureAccess())) return accessNotice();
     try {
       const region = await pickRegion(tab.id, t('composer.regionHint'));
       if (!region) return;
       const image = await captureRegion(tab, region);
-      if (!image) return setNotice(t('composer.regionFailed'));
-      setImages((previous) => [...previous, image].slice(-MAX_IMAGES));
-      setFocusKey((key) => key + 1);
+      if (!image) return showNotice(t('composer.regionFailed'));
+      if (imagesRef.current.length >= MAX_MESSAGE_IMAGES) {
+        showNotice(t('composer.imageLimit', { max: MAX_MESSAGE_IMAGES }));
+      } else {
+        imagesRef.current = [...imagesRef.current, image];
+        setImages((previous) => [...previous, image].slice(0, MAX_MESSAGE_IMAGES));
+        setFocusKey((key) => key + 1);
+      }
     } catch (error) {
       console.error(error);
-      setNotice(granted ? t('context.unavailable') : t('composer.regionFailed'));
+      showNotice(granted ? t('context.unavailable') : t('composer.regionFailed'));
     }
   };
 
@@ -220,13 +270,13 @@ export function App() {
     // Asks for site access within the user's gesture; resolves at once when it is already granted.
     const access = isRestrictedUrl(target.url) ? Promise.resolve(false) : requestHostAccess(target.url);
     void access.then(async (granted) => {
-      if (!granted) return setNotice(t('context.accessDenied'));
+      if (!granted) return showNotice(t('context.accessDenied'));
       try {
         const page = await capturePage(target.id);
         setTabContexts((previous) => [...previous.filter((c) => c.url !== page.url), page]);
       } catch (error) {
         console.error(error);
-        setNotice(t('context.captureFailed'));
+        showNotice(t('context.captureFailed'));
       }
     });
   };
@@ -287,13 +337,17 @@ export function App() {
       // While the assistant works, what is typed goes to the turn under way.
       if (activeTask && !pendingTaskId) return prompt ? await addToTurn(prompt) : undefined;
       if (!chatSlot || activeTask || pendingTaskId) return;
+      if (images.length > 0 && !canAttachImages) {
+        showNoVisionNotice();
+        return;
+      }
       const contexts: ContextSnapshot[] = [];
       if (includePage && tab) {
         try {
           contexts.push(await capturePage(tab.id));
         } catch (error) {
           console.error(error);
-          setNotice(t('context.captureFailed'));
+          showNotice(t('context.captureFailed'));
           return;
         }
       }
@@ -345,6 +399,10 @@ export function App() {
   const editMessage = async (message: MessageRecord, edited: string) => {
     const current = conversation.conversation;
     if (!current || !chatSlot || activeTask || pendingTaskId) return;
+    if ((message.images?.length ?? 0) > 0 && !canAttachImages) {
+      showNoVisionNotice();
+      return;
+    }
     const first = conversation.messages[0]?.id === message.id;
     await replaceFrom(current.id, message.id, false);
     if (first) await renameConversation(current.id, deriveTitle(edited));
@@ -363,13 +421,13 @@ export function App() {
         if (command.attach !== 'page') {
           const snapshot = await captureSelection(tab);
           if (snapshot) contexts.push(snapshot);
-          else if (command.attach === 'selection') return setNotice(t('context.noSelection'));
+          else if (command.attach === 'selection') return showNotice(t('context.noSelection'));
         }
         if (contexts.length === 0) contexts.push(await capturePage(tab.id));
         await send(commandPrompt(id), contexts, { skills: command.skills });
       } catch (error) {
         console.error(error);
-        setNotice(t('context.captureFailed'));
+        showNotice(t('context.captureFailed'));
       }
     } finally {
       sendingRef.current = false;
@@ -431,7 +489,7 @@ export function App() {
   };
 
   const voiceProblem = (problem: VoiceProblem, error?: ErrorInfo) =>
-    setNotice(problem === 'transcribe' && error ? errorSummary(t, error) : t(`voice.problems.${problem}`));
+    showNotice(problem === 'transcribe' && error ? errorSummary(t, error) : t(`voice.problems.${problem}`));
 
   // Spoken text is added after what was already typed.
   const typedBeforeVoice = useRef('');
@@ -488,7 +546,7 @@ export function App() {
       } else if (!chatSlot) {
         // The setup card is showing; there is nothing to send with yet.
       } else if (activeTask || pendingTaskId) {
-        setNotice(t('agent.busy'));
+        showNotice(t('agent.busy'));
       } else if (request.context) {
         void send(commandPrompt('summarize'), [request.context], { keepDraft: true });
       } else {
@@ -578,13 +636,41 @@ export function App() {
                 </button>
               </div>
             )}
-            {notice && (
+            {hasModel && images.length > 0 && !canAttachImages && (
               <div
                 className="flex animate-fade-in items-start gap-2 rounded-xl border border-warning/25 bg-warning-soft px-3 py-2 text-xs text-fg"
                 role="status"
+                data-testid="vision-warning"
               >
                 <Info className="mt-px h-3.5 w-3.5 shrink-0 text-warning" />
-                <span className="flex-1 leading-relaxed">{notice}</span>
+                <span className="flex-1 leading-relaxed">{t('composer.imagesUnsupportedAttached')}</span>
+                <button
+                  type="button"
+                  onClick={() => openOptions('models')}
+                  className="shrink-0 font-medium text-accent hover:underline"
+                >
+                  {t('agentSettings.setVisionModel')}
+                </button>
+              </div>
+            )}
+            {notice && !(hasModel && images.length > 0 && !canAttachImages && notice.kind === 'noVision') && (
+              <div
+                className="flex animate-fade-in items-start gap-2 rounded-xl border border-warning/25 bg-warning-soft px-3 py-2 text-xs text-fg"
+                role="status"
+                data-testid="notice"
+              >
+                <Info className="mt-px h-3.5 w-3.5 shrink-0 text-warning" />
+                <span className="flex-1 leading-relaxed">{notice.text}</span>
+                {notice.action && (
+                  <button
+                    type="button"
+                    data-testid="notice-action"
+                    onClick={notice.action.onClick}
+                    className="shrink-0 font-medium text-accent hover:underline"
+                  >
+                    {notice.action.label}
+                  </button>
+                )}
                 <button type="button" aria-label={t('common.dismiss')} onClick={() => setNotice(undefined)} className="text-muted hover:text-fg">
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -626,6 +712,10 @@ export function App() {
               onMentionTab={attachTab}
               tabContexts={tabContexts}
               images={images}
+              canAttachImages={canAttachImages}
+              onAddImages={(files) => void addImages(files)}
+              onImagesUnsupported={showNoVisionNotice}
+              onImageLimit={() => showNotice(t('composer.imageLimit', { max: MAX_MESSAGE_IMAGES }))}
               onPickRegion={() => void askAboutRegion()}
               onRemoveImage={(index) => setImages((previous) => previous.filter((_, i) => i !== index))}
               onRemoveTabContext={(url) => setTabContexts((previous) => previous.filter((c) => c.url !== url))}

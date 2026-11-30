@@ -304,6 +304,104 @@ test.describe.serial('research, tables, pictures and reading aloud', () => {
     expect(JSON.stringify(sent.messages)).toContain('The product with the braided black cable is Cable B.');
   });
 
+  test('users can upload up to 10 images, paste/drop them, preview them, and text-only models without a vision slot block image uploads', async () => {
+    // Restore direct multimodal mode on the mock chat model.
+    await patchSettings(panel, (s) => ({
+      ...s,
+      agent: { ...s.agent, screenshots: 'main' },
+      slots: { chat: s.slots.chat },
+    }));
+
+    // Valid 1×1 opaque red PNG.
+    const redPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==', 'base64');
+    const twelve = Array.from({ length: 12 }, (_, i) => ({ name: `photo-${i + 1}.png`, mimeType: 'image/png', buffer: redPng }));
+
+    await panel.getByTestId('image-input').setInputFiles(twelve);
+    await expect(panel.getByTestId('image-chip')).toHaveCount(10, { timeout: 10_000 });
+    await expect(panel.getByTestId('image-count')).toHaveText('10/10');
+    await expect(panel.getByTestId('notice')).toContainText('at most 10 images');
+
+    await ask(panel, 'FT-REGION check these 10 photos');
+    await expect(lastReply()).toContainText('It is a red block.', { timeout: 20_000 });
+    await expect(panel.getByTestId('image-chip')).toHaveCount(0);
+    const sent = server.chatRequests.at(-1)!;
+    const imageParts = sent.messages.flatMap((m) => (Array.isArray(m.content) ? m.content.filter((part) => part.type === 'image_url') : []));
+    expect(imageParts).toHaveLength(10);
+
+    // Multi-image user message shows 10 thumbnails, and clicking one opens the full-size preview.
+    const thumbs = panel.getByTestId('user-message').last().getByTestId('message-image');
+    await expect(thumbs).toHaveCount(10);
+    await thumbs.first().click();
+    await expect(panel.getByTestId('image-preview-dialog')).toBeVisible();
+    await panel.keyboard.press('Escape');
+    await expect(panel.getByTestId('image-preview-dialog')).toHaveCount(0);
+
+    // Pasting and dropping an image also attaches it.
+    await panel.evaluate((bytes) => {
+      const file = new File([new Uint8Array(bytes)], 'pasted.png', { type: 'image/png' });
+      const data = new DataTransfer();
+      data.items.add(file);
+      const input = document.querySelector('[data-testid="composer-input"]')!;
+      input.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    }, [...redPng]);
+    await expect(panel.getByTestId('image-chip')).toHaveCount(1, { timeout: 10_000 });
+
+    await panel.evaluate((bytes) => {
+      const file = new File([new Uint8Array(bytes)], 'dropped.png', { type: 'image/png' });
+      const data = new DataTransfer();
+      data.items.add(file);
+      const box = document.querySelector('[data-testid="composer-input"]')!.closest('[data-mode]')!;
+      box.dispatchEvent(new DragEvent('drop', { dataTransfer: data, bubbles: true, cancelable: true }));
+    }, [...redPng]);
+    await expect(panel.getByTestId('image-chip')).toHaveCount(2, { timeout: 10_000 });
+
+    // Switching to auto mode on a text-only model (`mock-model`) without a vision slot blocks sending the attached images.
+    await patchSettings(panel, (s) => ({
+      ...s,
+      agent: { ...s.agent, screenshots: 'auto' },
+      slots: { chat: s.slots.chat },
+    }));
+    await expect(panel.getByTestId('upload-image')).toHaveAttribute('data-supported', 'false');
+    await expect(panel.getByTestId('pick-region')).toHaveAttribute('data-supported', 'false');
+    await expect(panel.getByTestId('vision-warning')).toBeVisible();
+    await expect(panel.getByTestId('send-button')).toBeDisabled();
+
+    // Removing the attached images and clicking upload explains how to enable vision with a Settings action.
+    await panel.getByTestId('image-chip').first().locator('button').click();
+    await panel.getByTestId('image-chip').first().locator('button').click();
+    await expect(panel.getByTestId('image-chip')).toHaveCount(0);
+    await expect(panel.getByTestId('vision-warning')).toHaveCount(0);
+    await panel.getByTestId('upload-image').click();
+    await expect(panel.getByTestId('notice')).toContainText("doesn't read images");
+    await expect(panel.getByTestId('notice-action')).toBeVisible();
+
+    // Configuring a separate vision model re-enables image upload and routes uploaded images through it.
+    await patchSettings(panel, (s) => ({
+      ...s,
+      agent: { ...s.agent, screenshots: 'auto' },
+      slots: { ...s.slots, vision: { connectionId: 'mock', modelId: 'mock-vision' } },
+    }));
+    await expect(panel.getByTestId('upload-image')).toHaveAttribute('data-supported', 'true');
+    await expect(panel.getByTestId('notice')).toHaveCount(0);
+
+    await panel.getByTestId('image-input').setInputFiles([{ name: 'receipt.png', mimeType: 'image/png', buffer: redPng }]);
+    await expect(panel.getByTestId('image-chip')).toHaveCount(1, { timeout: 10_000 });
+    const looks = server.lookRequests.length;
+    await ask(panel, 'FT-REGION read this uploaded photo');
+    await expect(lastReply()).toContainText('It is a red block.', { timeout: 20_000 });
+    expect(server.lookRequests.length).toBe(looks + 1);
+    const forwarded = server.chatRequests.at(-1)!;
+    expect(hasImage(forwarded)).toBe(false);
+    expect(JSON.stringify(forwarded.messages)).toContain('The user attached an image to this message.');
+
+    // Restore settings for the remaining tests in the serial suite.
+    await patchSettings(panel, (s) => ({
+      ...s,
+      agent: { ...s.agent, screenshots: 'vision' },
+      slots: { ...s.slots, vision: { connectionId: 'mock', modelId: 'mock-vision' } },
+    }));
+  });
+
   test('a finished task is replayed picture by picture, with a ring where it clicked', async () => {
     await site.goto(`${server.origin}/buttons.html`);
     // On screen, so the page can be pictured before the first step too.
