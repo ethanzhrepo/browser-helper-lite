@@ -4,6 +4,8 @@
 
 一个 Chrome 侧边栏 AI 助手，模型和 API Key 都由你自己选。它能回答你在看的网页上的问题，也能在你允许的网站上替你点击、输入、跳转，遇到有风险的操作会先问你。
 
+<a href="https://chromewebstore.google.com/detail/browser-helper-lite-%E2%80%93-ai/kjekcpifklodeandhndfbbgnjcfompnh"><img src="docs/images/chrome-web-store-badge.png" alt="从 Chrome 应用商店安装" width="206"></a>
+
 ![助手找到了线缆并加进购物车，下单前等你确认](docs/images/agent.png)
 
 ## 功能
@@ -33,7 +35,15 @@
 
 需要 Chrome 116 或更新版本。
 
-运行一条命令即可。它会下载最新版本，用 GitHub 为该文件公布的 SHA-256 校验，解压到 `~/browser-helper-lite-extension`，把这个路径复制到剪贴板，并打开 `chrome://extensions`。
+### Chrome 应用商店
+
+从 [Chrome 应用商店](https://chromewebstore.google.com/detail/browser-helper-lite-%E2%80%93-ai/kjekcpifklodeandhndfbbgnjcfompnh) 安装，然后点工具栏图标打开侧边栏，在设置里添加一个模型连接。Chrome 会自动更新。
+
+<a href="https://chromewebstore.google.com/detail/browser-helper-lite-%E2%80%93-ai/kjekcpifklodeandhndfbbgnjcfompnh"><img src="docs/images/chrome-web-store-badge.png" alt="从 Chrome 应用商店安装" width="206"></a>
+
+### 从 GitHub Releases 安装
+
+如果不通过应用商店安装，运行一条命令即可。它会下载最新版本，用 GitHub 为该文件公布的 SHA-256 校验，解压到 `~/browser-helper-lite-extension`，把这个路径复制到剪贴板，并打开 `chrome://extensions`。
 
 macOS 和 Linux：
 

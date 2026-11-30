@@ -4,6 +4,8 @@ English | [简体中文](README.zh-CN.md)
 
 An AI assistant in Chrome's side panel that works with the model and API key of your choice. It answers questions about the page you are on and, on sites you allow, clicks, types and navigates for you, asking first before anything risky.
 
+<a href="https://chromewebstore.google.com/detail/browser-helper-lite-%E2%80%93-ai/kjekcpifklodeandhndfbbgnjcfompnh"><img src="docs/images/chrome-web-store-badge.png" alt="Available in the Chrome Web Store" width="206"></a>
+
 ![The assistant has found a cable and added it to the cart, and asks before placing the order](docs/images/agent.png)
 
 ## Features
@@ -33,7 +35,15 @@ The interface is available in English, 简体中文, Français and Español.
 
 Requires Chrome 116 or later.
 
-Run one command. It downloads the latest release, checks it against the SHA-256 that GitHub lists for it, unpacks it to `~/browser-helper-lite-extension`, copies that path and opens `chrome://extensions`.
+### Chrome Web Store
+
+Install from the [Chrome Web Store](https://chromewebstore.google.com/detail/browser-helper-lite-%E2%80%93-ai/kjekcpifklodeandhndfbbgnjcfompnh), then click the toolbar icon to open the side panel and add a model connection in Settings. Chrome updates it automatically.
+
+<a href="https://chromewebstore.google.com/detail/browser-helper-lite-%E2%80%93-ai/kjekcpifklodeandhndfbbgnjcfompnh"><img src="docs/images/chrome-web-store-badge.png" alt="Available in the Chrome Web Store" width="206"></a>
+
+### From GitHub Releases
+
+If you prefer to install outside the Chrome Web Store, run one command. It downloads the latest release, checks it against the SHA-256 that GitHub lists for it, unpacks it to `~/browser-helper-lite-extension`, copies that path and opens `chrome://extensions`.
 
 macOS and Linux:
 
