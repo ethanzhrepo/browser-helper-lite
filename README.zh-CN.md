@@ -6,6 +6,12 @@
 
 <a href="https://chromewebstore.google.com/detail/browser-helper-lite-%E2%80%93-ai/kjekcpifklodeandhndfbbgnjcfompnh"><img src="docs/images/chrome-web-store-badge.png" alt="从 Chrome 应用商店安装" width="206"></a>
 
+
+
+https://github.com/user-attachments/assets/6337be35-c399-443b-a1f7-f498c80c84d7
+
+
+
 ![助手找到了线缆并加进购物车，下单前等你确认](docs/images/agent.png)
 
 ## 功能
