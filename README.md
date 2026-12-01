@@ -4,6 +4,12 @@ English | [简体中文](README.zh-CN.md)
 
 An AI assistant in Chrome's side panel that works with the model and API key of your choice. It answers questions about the page you are on and, on sites you allow, clicks, types and navigates for you, asking first before anything risky.
 
+
+
+https://github.com/user-attachments/assets/0670c33e-693e-4a55-ab1a-30f84adba106
+
+
+
 <a href="https://chromewebstore.google.com/detail/browser-helper-lite-%E2%80%93-ai/kjekcpifklodeandhndfbbgnjcfompnh"><img src="docs/images/chrome-web-store-badge.png" alt="Available in the Chrome Web Store" width="206"></a>
 
 ![The assistant has found a cable and added it to the cart, and asks before placing the order](docs/images/agent.png)
