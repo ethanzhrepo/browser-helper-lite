@@ -115,8 +115,19 @@
     "imageAlt": "Parte de {{site}}",
     "removeCommand": "Quitar el comando",
     "removeSkill": "Quitar la habilidad",
-    "placeholderAdd": "Añade algo mientras trabaja…",
-    "add": "Añadir a esta tarea"
+    "placeholderQueue": "Escribe el siguiente mensaje para ponerlo en cola…",
+    "queue": "Poner en cola"
+  },
+  "queue": {
+    "nextUp": "En cola · se enviará al terminar",
+    "title": "En cola ({{count}})",
+    "paused": "Cola en pausa ({{count}})",
+    "steer": "Intervenir",
+    "steerHint": "Enviar a la tarea actual antes de su siguiente paso",
+    "sendNow": "Enviar",
+    "remove": "Quitar de la cola",
+    "clear": "Vaciar",
+    "limit": "Se pueden poner en cola como máximo {{max}} mensajes."
   },
   "context": {
     "unavailable": "Esta página no se puede leer",
@@ -437,6 +448,7 @@
   "agent": {
     "groupTitle": "Browser Helper",
     "busy": "Ya hay una tarea en curso aquí. Detenla o espera.",
+    "steeringPending": "Añadido: se leerá antes del siguiente paso",
     "status": {
       "running": "Trabajando",
       "paused": "En pausa",

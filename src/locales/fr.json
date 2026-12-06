@@ -115,8 +115,19 @@
     "imageAlt": "Partie de {{site}}",
     "removeCommand": "Retirer la commande",
     "removeSkill": "Retirer la compétence",
-    "placeholderAdd": "Ajoutez une précision pendant le travail…",
-    "add": "Ajouter à cette tâche"
+    "placeholderQueue": "Écrivez le message suivant pour le mettre en file…",
+    "queue": "Mettre en file"
+  },
+  "queue": {
+    "nextUp": "En file · envoi dès la fin",
+    "title": "En file ({{count}})",
+    "paused": "File en pause ({{count}})",
+    "steer": "Intervenir",
+    "steerHint": "Envoyer à la tâche en cours avant sa prochaine étape",
+    "sendNow": "Envoyer",
+    "remove": "Retirer de la file",
+    "clear": "Vider",
+    "limit": "Vous pouvez mettre au maximum {{max}} messages en file."
   },
   "context": {
     "unavailable": "Cette page ne peut pas être lue",
@@ -437,6 +448,7 @@
   "agent": {
     "groupTitle": "Browser Helper",
     "busy": "Une tâche est déjà en cours ici. Arrêtez-la ou attendez.",
+    "steeringPending": "Ajouté : sera lu avant la prochaine étape",
     "status": {
       "running": "En cours",
       "paused": "En pause",

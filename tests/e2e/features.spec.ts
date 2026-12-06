@@ -1,7 +1,7 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { ask, launch, openSiteAndPanel, patchSettings, screenshot, seed } from './helpers';
-import { indexOf, MOCK_KEY, MOCK_MODEL, readTurn, say, startMockServer, type ChatMessage, type ChatRequest, type Reply } from './mock-llm-server';
+import { indexOf, MOCK_KEY, MOCK_MODEL, readTurn, say, startMockServer, textOf, type ChatMessage, type ChatRequest, type Reply } from './mock-llm-server';
 
 /** A page with one red block to mark. */
 const RED_HTML = `<!doctype html><title>Red block</title><body style="margin:0;background:#fff">
@@ -59,7 +59,7 @@ const MOMENT_HTML = `<!doctype html><title>Just a moment…</title><div id="chal
 
 const pages: Record<string, string> = { '/badge.html': BADGE_HTML, '/checkbox.html': CHECKBOX_HTML, '/moment.html': MOMENT_HTML, '/red.html': RED_HTML, '/buttons.html': BUTTONS_HTML, '/long.html': LONG_HTML, '/product.html': PRODUCT_HTML, '/stock.html': stockPage('Out of stock'), '/busy.html': BUSY_HTML };
 
-function assistant(messages: ChatMessage[]): Reply {
+async function assistant(messages: ChatMessage[]): Promise<Reply> {
   const { request, history, results } = readTurn(messages);
   const used = (tool: string) => history.includes(`- ${tool} `);
   const origin = /url="(https?:\/\/[^/"]+)/.exec(request)?.[1] ?? '';
@@ -120,6 +120,11 @@ function assistant(messages: ChatMessage[]): Reply {
     if (!used('report_progress')) {
       return say('', 'report_progress', { stage: 'Candidates', step: 1, of: 2, content: '## Candidates\n\n| Cable | Price |\n|---|---|\n| Cable A | $9.99 |\n| Cable B | $5.49 |' });
     }
+    if (request.includes('LATE')) {
+      // Simulate the model already generating its final answer while a late steer arrives.
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      return say('## Pick\n\nFinal answer preserved completely.');
+    }
     if (waits < (request.includes('LONG') ? 6 : 1)) return say('Checking the reviews.', 'wait', { seconds: 3 });
     return say(`## Pick\n\nCable B. Reported: ${results.includes('Shown to the user as the next part of your answer') ? 'yes' : 'no'}.`);
   }
@@ -130,7 +135,17 @@ function assistant(messages: ChatMessage[]): Reply {
     if (!used('read_page')) return say('Reading the page.', 'read_page');
     return say(`Read: ${/AX12 Pro: 499 yuan|Members get 10% off|Opening hours: 9 to 6/.exec(results)?.[0] ?? 'nothing'}.`);
   }
-  // What the user adds while the assistant works.
+  // Follow-up queued message sent automatically after a previous turn finishes.
+  if (request.includes('FT-QUEUED')) {
+    const sawPrevious = messages.some((m) => m.role === 'assistant' && textOf(m.content).includes('Cable B. Reported: yes.'));
+    return say(`Queued follow-up answered. Saw previous: ${sawPrevious ? 'yes' : 'no'}.`);
+  }
+  if (request.includes('FT-AFTER-STOP')) return say('Sent manually after stop.');
+  if (request.includes('FT-LATE-STEER')) {
+    const sawPreserved = messages.some((m) => m.role === 'assistant' && textOf(m.content).includes('Final answer preserved completely.'));
+    return say(`Late steer promoted cleanly. Saw preserved: ${sawPreserved ? 'yes' : 'no'}.`);
+  }
+  // What the user explicitly steers into the running task.
   if (request.includes('FT-ADDED')) return say(/The user adds, while you are working:\s*FT-ADDED not Cable A/.test(request) ? 'Understood: Cable A is out. Cable B it is.' : 'unexpected');
   if (request.includes('FT-REGION')) return say(results ? 'unexpected' : 'It is a red block.');
   return say('Nothing to do.');
@@ -886,39 +901,98 @@ test.describe.serial('research, tables, pictures and reading aloud', () => {
     await side.close();
   });
 
-  test('what the user types while the assistant works reaches it before its next step; a stopped task keeps what it had given', async () => {
+  test('messages typed while a task runs queue by default without interrupting it, and can be steered explicitly', async () => {
+    // 1. Default queueing: typing and pressing Enter queues the next message; Task 1 finishes cleanly and Task 2 starts automatically.
+    const queued = await openSiteAndPanel(context, extensionId, `${server.origin}/red.html`);
+    const qSide = queued.panel;
+    await ask(qSide, 'FT-STAGES which cable?');
+    await expect(qSide.getByTestId('assistant-message').last().getByRole('heading', { name: 'Candidates' })).toBeVisible({ timeout: 20_000 });
+    const qInput = qSide.getByTestId('composer-input');
+    await expect(qInput).toHaveAttribute('placeholder', 'Type next message to queue…');
+    await expect(qSide.getByTestId('queue-button')).toHaveCount(0);
+    await qInput.fill('FT-QUEUED follow up question');
+    await expect(qSide.getByTestId('queue-button')).toBeVisible();
+    await expect(qSide.getByTestId('stop-button')).toBeVisible();
+    await qInput.press('Enter');
+    await expect(qInput).toHaveValue('');
+    // Held in the queue bar, not mixed into the conversation yet.
+    await expect(qSide.getByTestId('queued-item')).toHaveCount(1);
+    await expect(qSide.getByTestId('queued-item')).toContainText('FT-QUEUED follow up question');
+    await expect(qSide.getByTestId('user-message')).toHaveCount(1);
+    // Task 1 finishes untouched, then the queued message auto-sends as Turn 2 with Turn 1 in history.
+    await expect(qSide.getByTestId('assistant-message')).toHaveCount(2, { timeout: 25_000 });
+    await expect(qSide.getByTestId('queued-messages')).toHaveCount(0);
+    await expect(qSide.getByTestId('assistant-message').nth(0)).toContainText('Cable B. Reported: yes.');
+    await expect(qSide.getByTestId('user-message').nth(1)).toContainText('FT-QUEUED follow up question');
+    await expect(qSide.getByTestId('assistant-message').nth(1)).toContainText('Queued follow-up answered. Saw previous: yes.');
+    await queued.site.close();
+    await qSide.close();
+
+    // 2. Explicit Steer + Edit/Remove + Stopped task pauses queue (never auto-sends onto a stopped task).
     const opened = await openSiteAndPanel(context, extensionId, `${server.origin}/red.html`);
     const side = opened.panel;
     await ask(side, 'FT-STAGES LONG which cable?');
     const run = side.getByTestId('agent-run').last();
     await expect(side.getByTestId('assistant-message').last().getByRole('heading', { name: 'Candidates' })).toBeVisible({ timeout: 20_000 });
-    // The box takes an addition to the task under way; Stop stays next to it.
     const input = side.getByTestId('composer-input');
-    await expect(input).toHaveAttribute('placeholder', 'Add something while it works…');
-    await expect(side.getByTestId('add-button')).toHaveCount(0);
-    await input.fill('FT-ADDED not Cable A');
-    await expect(side.getByTestId('add-button')).toBeVisible();
-    await expect(side.getByTestId('stop-button')).toBeVisible();
+    // Queue and remove an item.
+    await input.fill('discard me');
     await input.press('Enter');
-    await expect(input).toHaveValue('');
-    // It is part of the conversation, and the assistant answers to it at its next step instead of waiting on.
-    await expect(side.getByTestId('user-message').last()).toContainText('FT-ADDED not Cable A');
+    await expect(side.getByTestId('queued-item')).toHaveCount(1);
+    await side.getByTestId('remove-queued').click();
+    await expect(side.getByTestId('queued-messages')).toHaveCount(0);
+    // Queue, edit back into composer, then explicitly steer into the running turn.
+    await input.fill('draft steer');
+    await input.press('Enter');
+    await side.getByTestId('edit-queued').click();
+    await expect(input).toHaveValue('draft steer');
+    await input.fill('FT-ADDED not Cable A');
+    await input.press('Enter');
+    await side.getByTestId('steer-queued').click();
+    await expect(side.getByTestId('queued-messages')).toHaveCount(0);
+    // Steer wakes wait() early, persists the user remark, and steers the next step while keeping Candidates.
     await expect(side.getByTestId('assistant-message').last()).toContainText('Understood: Cable A is out. Cable B it is.', { timeout: 20_000 });
+    await expect(side.getByTestId('user-message').last()).toContainText('FT-ADDED not Cable A');
     await expect(run).toHaveAttribute('data-status', 'done');
-    // The candidates given before stay in the reply.
     await expect(side.getByTestId('assistant-message').last().getByRole('heading', { name: 'Candidates' })).toBeVisible();
     expect(server.chatRequests.at(-1)!.messages.some((m) => m.role === 'user' && JSON.stringify(m.content).includes('The user adds, while you are working'))).toBe(true);
 
-    // Stopped midway: the part that was given is kept.
+    // Stopped midway: the part that was given is kept, and queued messages pause instead of auto-sending.
     await ask(side, 'FT-STAGES LONG again');
     const second = side.getByTestId('assistant-message').last();
     await expect(second.getByRole('heading', { name: 'Candidates' })).toBeVisible({ timeout: 20_000 });
+    await input.fill('FT-AFTER-STOP wait for me');
+    await input.press('Enter');
+    await expect(side.getByTestId('queued-item')).toContainText('FT-AFTER-STOP wait for me');
     await side.getByTestId('stop-button').click();
     await expect(side.getByTestId('agent-run').last()).toHaveAttribute('data-status', 'stopped', { timeout: 10_000 });
     await expect(side.getByTestId('assistant-message').last()).toContainText('The task was stopped.');
     await expect(side.getByTestId('assistant-message').last().getByRole('heading', { name: 'Candidates' })).toBeVisible();
+    await expect(side.getByTestId('queued-messages')).toHaveAttribute('data-paused', 'true');
+    await expect(side.getByTestId('send-queued')).toBeVisible();
+    // User can still send the paused item explicitly when ready.
+    await side.getByTestId('send-queued').click();
+    await expect(side.getByTestId('assistant-message').last()).toContainText('Sent manually after stop.', { timeout: 20_000 });
+    await expect(side.getByTestId('queued-messages')).toHaveCount(0);
     await opened.site.close();
     await side.close();
+
+    // 3. Late steer while the model is already writing its final answer: preserves the full answer and promotes the remark to the next turn.
+    const late = await openSiteAndPanel(context, extensionId, `${server.origin}/red.html`);
+    const lSide = late.panel;
+    await ask(lSide, 'FT-STAGES LATE which cable?');
+    await expect(lSide.getByTestId('assistant-message').last().getByRole('heading', { name: 'Candidates' })).toBeVisible({ timeout: 20_000 });
+    const lInput = lSide.getByTestId('composer-input');
+    await lInput.fill('FT-LATE-STEER follow up');
+    await lInput.press('Enter');
+    await lSide.getByTestId('steer-queued').click();
+    // Final answer of Turn 1 is preserved completely, and the late steer runs cleanly as Turn 2.
+    await expect(lSide.getByTestId('assistant-message')).toHaveCount(2, { timeout: 20_000 });
+    await expect(lSide.getByTestId('assistant-message').nth(0)).toContainText('Final answer preserved completely.');
+    await expect(lSide.getByTestId('user-message').nth(1)).toContainText('FT-LATE-STEER follow up');
+    await expect(lSide.getByTestId('assistant-message').nth(1)).toContainText('Late steer promoted cleanly. Saw preserved: yes.');
+    await late.site.close();
+    await lSide.close();
   });
 
   test('a CAPTCHA badge in the corner is no reason to stop; a box to tick is, until it is ticked', async () => {

@@ -5,17 +5,28 @@ import { ACTIVE_STATUSES, AGENT_PORT_NAME, type AgentClientMessage, type AgentSe
 
 const KEEPALIVE_MS = 20_000;
 
+export interface AgentTaskCallbacks {
+  /** Called once a turn's reply has been stored in IndexedDB and is ready to reload. */
+  onSettled: (task: AgentTask, meta: { continuedTaskId?: string }) => void | Promise<void>;
+  /** Called when the background service appended a message directly (e.g. a consumed steer remark). */
+  onMessagesChanged: (conversationId: string) => void | Promise<void>;
+}
+
 /**
  * Live agent tasks for the side panel: stored tasks of the conversation plus
  * updates pushed by the background agent service.
  */
-export function useAgentTasks(conversationId: string | undefined, onFinished: (task: AgentTask) => void) {
+export function useAgentTasks(conversationId: string | undefined, callbacks: AgentTaskCallbacks) {
   const [tasks, setTasks] = useState<Record<string, AgentTask>>({});
+  /** Task ids whose reply is still being persisted or reloaded after leaving ACTIVE_STATUSES. */
+  const [settlingIds, setSettlingIds] = useState<string[]>([]);
   const portRef = useRef<Browser.runtime.Port | undefined>(undefined);
   /** Messages sent while the port was reconnecting. */
   const queueRef = useRef<AgentClientMessage[]>([]);
-  const onFinishedRef = useRef(onFinished);
-  onFinishedRef.current = onFinished;
+  /** Task ids observed active over this port, to distinguish live completion from stored history. */
+  const liveActiveRef = useRef(new Set<string>());
+  const callbacksRef = useRef(callbacks);
+  callbacksRef.current = callbacks;
 
   useEffect(() => {
     let disposed = false;
@@ -25,16 +36,33 @@ export function useAgentTasks(conversationId: string | undefined, onFinished: (t
       const port = browser.runtime.connect({ name: AGENT_PORT_NAME });
       portRef.current = port;
       port.onMessage.addListener((message: AgentServerMessage) => {
+        if (message.type === 'messagesChanged') {
+          void callbacksRef.current.onMessagesChanged(message.conversationId);
+          return;
+        }
         if (message.type !== 'task') return;
         const task = message.task;
         setTasks((previous) => ({ ...previous, [task.id]: task }));
-        // The service sends a final update after it has stored the summary
-        // message, so reload on every update of a finished task.
-        if (!ACTIVE_STATUSES.includes(task.status)) onFinishedRef.current(task);
+        if (ACTIVE_STATUSES.includes(task.status)) {
+          liveActiveRef.current.add(task.id);
+          return;
+        }
+        if (message.settled) {
+          liveActiveRef.current.delete(task.id);
+          setSettlingIds((previous) => (previous.includes(task.id) ? previous : [...previous, task.id]));
+          void Promise.resolve(callbacksRef.current.onSettled(task, { continuedTaskId: message.continuedTaskId })).finally(() => {
+            setSettlingIds((previous) => previous.filter((id) => id !== task.id));
+          });
+        } else if (liveActiveRef.current.has(task.id)) {
+          // Terminal status broadcast before finishTask finishes storing the reply: wait for `settled`.
+          setSettlingIds((previous) => (previous.includes(task.id) ? previous : [...previous, task.id]));
+        }
       });
       // The service worker restarted: reconnect so updates keep flowing.
       port.onDisconnect.addListener(() => {
         if (portRef.current === port) portRef.current = undefined;
+        liveActiveRef.current.clear();
+        setSettlingIds([]);
         if (!disposed) retry = setTimeout(connect, 1000);
       });
       port.postMessage({ type: 'subscribe' } satisfies AgentClientMessage);
@@ -79,5 +107,7 @@ export function useAgentTasks(conversationId: string | undefined, onFinished: (t
     setTasks((previous) => Object.fromEntries(Object.entries(previous).filter(([, task]) => !gone(task))));
   }, []);
 
-  return { tasks, send, forget };
+  const settling = Boolean(conversationId && settlingIds.some((id) => tasks[id]?.conversationId === conversationId));
+
+  return { tasks, send, forget, settling };
 }

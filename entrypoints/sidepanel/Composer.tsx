@@ -9,6 +9,7 @@ import {
   Globe,
   Hand,
   ImagePlus,
+  ListPlus,
   Loader2,
   Mic,
   Plus,
@@ -116,11 +117,15 @@ export function Composer(props: {
   onPickRegion: () => void;
   onRemoveImage: (index: number) => void;
   onSend: () => void;
+  /** Sends plain text directly into a running multi-step turn (explicit Cmd/Ctrl+Enter shortcut). */
+  onSteer?: () => void;
   onStop: () => void;
   /** A reply is in progress: the send button becomes a stop button. */
   busy: boolean;
-  /** The assistant is working, and takes what is typed as an addition to that turn. */
-  canAdd?: boolean;
+  /** A turn is in progress, and what is typed will be queued to send next. */
+  canQueue?: boolean;
+  /** A multi-step turn is actively running and accepts an explicit steer shortcut. */
+  canSteer?: boolean;
   disabled: boolean;
   voice: { state: VoiceState; level: number; toggle: () => void };
 }) {
@@ -225,19 +230,22 @@ export function Composer(props: {
     }
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
-      if (canSend) props.onSend();
+      if ((event.metaKey || event.ctrlKey) && canSteerNow && props.onSteer) props.onSteer();
+      else if (canSend) props.onSend();
     }
   };
 
   const imagesBlocked = props.images.length > 0 && !props.canAttachImages;
   const atImageLimit = props.images.length >= MAX_MESSAGE_IMAGES;
-  const adding = busy && Boolean(props.canAdd);
-  const canSend = adding
-    ? !disabled && Boolean(text.trim())
-    : !disabled &&
-      !busy &&
-      !imagesBlocked &&
-      Boolean(text.trim() || props.selection || props.includePage || props.tabContexts.length > 0 || props.images.length > 0);
+  const hasAttachments = Boolean(
+    props.selection || props.includePage || props.tabContexts.length > 0 || props.images.length > 0 || props.command || props.picked.length > 0,
+  );
+  const hasContent = Boolean(text.trim() || props.selection || props.includePage || props.tabContexts.length > 0 || props.images.length > 0);
+  const queueing = busy && Boolean(props.canQueue);
+  const canSend = queueing
+    ? !disabled && !imagesBlocked && hasContent
+    : !disabled && !busy && !imagesBlocked && hasContent;
+  const canSteerNow = busy && Boolean(props.canSteer) && !disabled && Boolean(text.trim()) && !hasAttachments;
   const listening = props.voice.state === 'listening';
 
   const hasDraggedFiles = (data: DataTransfer | null | undefined) => Boolean(data && Array.from(data.types).includes('Files'));
@@ -488,8 +496,8 @@ export function Composer(props: {
                 ? t('composer.placeholderNoModel')
                 : listening
                   ? t('voice.listening')
-                  : adding
-                    ? t('composer.placeholderAdd')
+                  : queueing
+                    ? t('composer.placeholderQueue')
                     : (props.placeholder ?? t('composer.placeholder'))
             }
             onChange={(e) => {
@@ -544,16 +552,16 @@ export function Composer(props: {
                 <ScanSearch className="h-4 w-4" />
               </button>
               <MicButton {...props.voice} disabled={disabled} />
-              {adding && text.trim() && (
+              {queueing && canSend && (
                 <button
                   type="button"
-                  data-testid="add-button"
+                  data-testid="queue-button"
                   onClick={props.onSend}
-                  aria-label={t('composer.add')}
-                  title={t('composer.add')}
+                  aria-label={t('composer.queue')}
+                  title={t('composer.queue')}
                   className="flex h-8 w-8 items-center justify-center rounded-full text-white shadow-soft transition-all brand-gradient hover:brightness-110"
                 >
-                  <ArrowUp className="h-4 w-4" strokeWidth={2.5} />
+                  <ListPlus className="h-4 w-4" strokeWidth={2.25} />
                 </button>
               )}
               {busy ? (

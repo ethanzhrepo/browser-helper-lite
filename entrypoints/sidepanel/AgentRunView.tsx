@@ -4,6 +4,7 @@ import {
   Check,
   ChevronDown,
   CircleAlert,
+  CornerDownRight,
   Hand,
   KeyRound,
   Loader2,
@@ -336,6 +337,22 @@ export function AgentRunView({ task, request, onSend }: {
       )}
       {/* Over the whole panel, not inside this card. */}
       {replaying && createPortal(<ReplayView task={task} onClose={() => setReplaying(false)} />, document.body)}
+      {active && task.pendingRemarks && task.pendingRemarks.length > 0 && (
+        <div
+          className="flex items-start gap-2 border-t border-accent/20 bg-accent-soft/50 px-3.5 py-2 text-xs text-fg"
+          data-testid="pending-remarks"
+        >
+          <CornerDownRight className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent" />
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <p className="font-medium text-accent">{t('agent.steeringPending')}</p>
+            {task.pendingRemarks.map((remark, index) => (
+              <p key={index} className="line-clamp-2 break-words text-muted">
+                {remark}
+              </p>
+            ))}
+          </div>
+        </div>
+      )}
       {task.status === 'paused' && (
         <p className="flex items-center gap-2 border-t border-line bg-subtle/60 px-3.5 py-2.5 text-xs text-muted">
           <Pause className="h-3.5 w-3.5 shrink-0" />

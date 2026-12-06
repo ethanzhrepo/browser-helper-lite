@@ -51,6 +51,8 @@ export interface RunnerDeps {
   hasPanel(tabId: number): boolean;
   /** The task started waiting for the user. */
   onWaiting(task: AgentTask): void;
+  /** Called when steer remarks are consumed before the next step, so they can be saved to the conversation. */
+  onRemarkConsumed?(text: string, tab?: { title: string; url: string }): Promise<void>;
   saveSitePolicy(host: string, policy: SitePolicy): Promise<void>;
   /** Starts a watch on a page (the background holds the timers). */
   createWatch(input: { url: string; title: string; condition: string; everySeconds: number; once?: boolean; tabId?: number }): Promise<Watch>;
@@ -198,8 +200,10 @@ type Outcome = 'continue' | 'pageChanged';
  */
 export class AgentRunner {
   private stopped = false;
+  private finalized = false;
   private readonly abort = new AbortController();
   private resumeWaiters: (() => void)[] = [];
+  private delayWaiters: (() => void)[] = [];
   private pendingWait:
     | { kind: WaitReason['kind']; resolve: (response: WaitResponse) => void; reject: (error: Error) => void }
     | undefined;
@@ -361,7 +365,9 @@ export class AgentRunner {
     } finally {
       this.task.thinking = undefined;
       this.task.waiting = undefined;
+      this.task.pendingRemarks = undefined;
       this.pendingWait = undefined;
+      for (const wake of this.delayWaiters.splice(0)) wake();
       this.task.groupedTabs = [...this.ctl.groupedTabs];
       this.task.openedTabs = [...this.ctl.openedTabs];
       if (this.engaged) await this.ctl.setGroupStatus('finished');
@@ -399,9 +405,11 @@ export class AgentRunner {
   stop(): void {
     if (this.stopped) return;
     this.stopped = true;
+    this.task.pendingRemarks = undefined;
     this.abort.abort();
     this.pendingWait?.reject(new StopError());
     for (const wake of this.resumeWaiters.splice(0)) wake();
+    for (const wake of this.delayWaiters.splice(0)) wake();
   }
 
   /** Pause and bring the tab forward so the user can act themselves. */
@@ -952,25 +960,62 @@ export class AgentRunner {
     return true;
   }
 
-  // ---- What the user adds while the turn is under way ----
+  // ---- What the user steers while the turn is under way ----
 
-  /** What the user said since the assistant last looked. */
-  private remarks: string[] = [];
+  /** Steer remarks the user sent since the assistant last looked. */
+  private remarks: { text: string; tab?: { title: string; url: string } }[] = [];
 
-  /** The user adds something while the turn runs: read before the next step, and it keeps the turn from ending on an answer written without it. */
-  say(text: string): void {
+  /**
+   * Accepts a mid-turn steer remark: read before the next model step while in
+   * the tool loop; if the final answer is already being written, left unconsumed
+   * so the service can start a follow-up turn without discarding the streamed answer.
+   */
+  say(text: string, tab?: { title: string; url: string }): boolean {
     const remark = clip(text.trim(), 4000);
-    if (remark && ACTIVE_STATUSES.includes(this.task.status)) this.remarks.push(remark);
+    if (!remark || this.stopped || this.finalized || this.task.status === 'stopped' || this.task.status === 'failed') return false;
+    this.remarks.push({ text: remark, tab });
+    if (ACTIVE_STATUSES.includes(this.task.status)) {
+      this.task.pendingRemarks = this.remarks.map((r) => r.text);
+      for (const wake of this.delayWaiters.splice(0)) wake();
+      this.update();
+    }
+    return true;
   }
 
-  /** Puts what the user added into the conversation with the model. True when there was something. */
-  private takeRemarks(): boolean {
+  /** Atomically marks the turn finalized and returns any steer remarks that arrived after the final reply began. */
+  finishRemarks(): { text: string; tab?: { title: string; url: string } }[] {
+    this.finalized = true;
+    this.task.pendingRemarks = undefined;
+    return this.remarks.splice(0);
+  }
+
+  /** Puts what the user steered into the conversation with the model. True when there was something. */
+  private async takeRemarks(): Promise<boolean> {
     if (this.remarks.length === 0) return false;
-    const said = this.remarks.splice(0).join('\n\n');
+    const batch = this.remarks.splice(0);
+    this.task.pendingRemarks = undefined;
+    const said = batch.map((r) => r.text).join('\n\n');
     // Sites the user names are their choice, as in the request.
     for (const match of said.matchAll(/\b(?:https?:\/\/)?((?:[a-z0-9-]+\.)+[a-z]{2,})\b/gi)) this.rememberHost(`https://${match[1]}`);
+    await this.deps.onRemarkConsumed?.(said, batch.at(-1)?.tab);
     this.messages.push({ role: 'user', content: `The user adds, while you are working:\n${said}\n\nTake it into account from here on; what you have done so far stands unless it says otherwise.` });
+    this.update();
     return true;
+  }
+
+  /** Sleeps up to `ms`, waking early if the user steers or stops the task. */
+  private async waitForDelay(ms: number): Promise<void> {
+    if (this.stopped || this.remarks.length > 0) return;
+    await new Promise<void>((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        const index = this.delayWaiters.indexOf(done);
+        if (index >= 0) this.delayWaiters.splice(index, 1);
+        resolve();
+      };
+      const timer = setTimeout(done, ms);
+      this.delayWaiters.push(done);
+    });
   }
 
   // ---- Main loop ----
@@ -978,19 +1023,12 @@ export class AgentRunner {
   private async loop(): Promise<void> {
     for (;;) {
       await this.checkpoint();
-      this.takeRemarks();
+      await this.takeRemarks();
       const atLimit = this.task.steps.length >= this.task.maxSteps;
       const { text, toolCalls, responseMessages } = await this.callModel(atLimit);
 
-      // The user added something while this answer was being written: discard the unshown draft and continue with the remark.
-      if (toolCalls.length === 0 && !atLimit && this.remarks.length > 0) {
-        this.task.draft = '';
-        this.task.thinking = undefined;
-        this.reasoning = '';
-        this.update();
-        continue;
-      }
-
+      // Never discard a streamed final answer when a steer remark arrives late:
+      // finish this turn cleanly and let unconsumed remarks start a follow-up turn.
       if (toolCalls.length === 0 || atLimit || this.task.chatOnly) {
         // The replay ends on what the task left behind; taken before the task reports that it is done.
         if (this.frames > 0) await this.recordFrame(this.task.steps.length + 1);
@@ -998,14 +1036,6 @@ export class AgentRunner {
         const parts = [...(this.task.sections ?? []), text.trim()].filter(Boolean);
         const summary = parts.join('\n\n') || this.deps.t('agent.emptyAnswer');
         await this.keepPictures(summary);
-        // A remark may have arrived while finishing up (recording the final frame or fetching pictures).
-        if (toolCalls.length === 0 && !atLimit && this.remarks.length > 0) {
-          this.task.draft = '';
-          this.task.thinking = undefined;
-          this.reasoning = '';
-          this.update();
-          continue;
-        }
         this.task.thinking = undefined;
         this.task.status = 'done';
         this.task.result = { success: true, summary };
@@ -1158,6 +1188,12 @@ export class AgentRunner {
         status: 'running',
       };
       step.actions.push(action);
+      if (this.remarks.length > 0) {
+        action.status = 'skipped';
+        action.result = 'Not run because the user added a new instruction.';
+        reply(call.toolCallId, call.toolName, action.result);
+        continue;
+      }
       if (pageChanged) {
         action.status = 'skipped';
         action.result = 'Not run because the page changed. Look at the new view first.';
@@ -1475,7 +1511,8 @@ export class AgentRunner {
         action.result = await this.research(str('question'), args.urls, action);
         return 'continue';
       case 'wait':
-        await sleep(Math.min(Math.max(num('seconds') || 1, 0.5), 10) * 1000);
+        await this.waitForDelay(Math.min(Math.max(num('seconds') || 1, 0.5), 10) * 1000);
+        if (this.stopped) throw new StopError();
         action.result = 'ok';
         return 'pageChanged';
       case 'scroll': {

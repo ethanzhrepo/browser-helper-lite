@@ -10,6 +10,19 @@ import { takePanelRequest, watchPanelRequests } from '../../src/browser/panel-re
 import { captureRegion, pickRegion } from '../../src/browser/region';
 import { openPanel, panelTabOf } from '../../src/browser/side-panel';
 import { SHOPPING_SKILLS, SLASH_COMMANDS, type SlashCommand } from '../../src/chat/commands';
+import {
+  canSteerItem,
+  canSteerTask,
+  clearQueue,
+  enqueueMessage,
+  MAX_QUEUED_MESSAGES,
+  pauseQueue,
+  queuedContexts,
+  removeQueuedMessage,
+  takeQueuedMessage,
+  type QueuedMessage,
+  type QueueMap,
+} from '../../src/chat/queue';
 import { useConversation } from '../../src/chat/useConversation';
 import { useTabConversation } from '../../src/chat/useTabConversation';
 import { isRestrictedUrl, requestHostAccess } from '../../src/permissions/hosts';
@@ -41,6 +54,7 @@ import { HistoryPanel } from './HistoryPanel';
 import { MessageList } from './MessageList';
 import { ModelSwitcher } from './ModelSwitcher';
 import { OtherTasksBar } from './OtherTasksBar';
+import { QueuedMessagesBar } from './QueuedMessagesBar';
 import { WatchPanel } from './WatchPanel';
 
 interface Notice {
@@ -59,9 +73,32 @@ export function App() {
   const chatSlot = settings?.slots.chat?.modelId ? settings.slots.chat : undefined;
   const locale = i18n.language as Locale;
   const conversation = useConversation();
-  const agent = useAgentTasks(conversation.conversation?.id, () => void conversation.reload());
+  const currentConversationId = conversation.conversation?.id;
+  const currentConversationIdRef = useRef(currentConversationId);
+  currentConversationIdRef.current = currentConversationId;
+  /** Follow-up messages queued per conversation while a turn is running. */
+  const [queues, setQueues] = useState<QueueMap>({});
+  const queuesRef = useRef(queues);
+  queuesRef.current = queues;
+  const [pendingTaskId, setPendingTaskId] = useState<string>();
+  const agent = useAgentTasks(currentConversationId, {
+    onMessagesChanged: async (cid) => {
+      if (cid === currentConversationIdRef.current) await conversation.reload();
+    },
+    onSettled: async (task, { continuedTaskId }) => {
+      if (task.status !== 'done') {
+        setQueues((previous) => pauseQueue(previous, task.conversationId));
+      }
+      if (continuedTaskId && task.conversationId === currentConversationIdRef.current) {
+        setPendingTaskId(continuedTaskId);
+      }
+      if (task.conversationId === currentConversationIdRef.current) {
+        await conversation.reload();
+      }
+    },
+  });
   const activeTask = Object.values(agent.tasks).find(
-    (task) => task.conversationId === conversation.conversation?.id && ACTIVE_STATUSES.includes(task.status),
+    (task) => task.conversationId === currentConversationId && ACTIVE_STATUSES.includes(task.status),
   );
   const question = activeTask?.waiting?.kind === 'question' ? activeTask : undefined;
 
@@ -70,7 +107,6 @@ export function App() {
   const [includePage, setIncludePage] = useState(false);
   const [selection, setSelection] = useState<ContextSnapshot>();
   const [notice, setNotice] = useState<Notice>();
-  const [pendingTaskId, setPendingTaskId] = useState<string>();
   /** Pages of other tabs attached with @. */
   const [tabContexts, setTabContexts] = useState<ContextSnapshot[]>([]);
   /** Parts of the page marked or pictures uploaded/pasted to ask about. */
@@ -103,6 +139,7 @@ export function App() {
   const toSpeak = useRef<{ taskId: string; byVoice: boolean } | undefined>(undefined);
   /** Prevents duplicate sends while capturing context or dispatching a request. */
   const sendingRef = useRef(false);
+  const [sending, setSending] = useState(false);
 
   // The request's turn has reported back.
   useEffect(() => {
@@ -115,7 +152,7 @@ export function App() {
   const tabConversation = useTabConversation({
     tabId: tab?.id,
     currentId: conversation.conversation?.id,
-    busy: Boolean(activeTask) || Boolean(pendingTaskId),
+    busy: Boolean(activeTask) || Boolean(pendingTaskId) || agent.settling,
     open: async (id) => {
       setPendingTaskId(undefined);
       await conversation.open(id);
@@ -281,6 +318,16 @@ export function App() {
     });
   };
 
+  const clearComposer = () => {
+    setText('');
+    setIncludePage(false);
+    setSelection(undefined);
+    setTabContexts([]);
+    setImages([]);
+    setCommand(undefined);
+    setPicked([]);
+  };
+
   /**
    * Stores the request and starts the assistant's turn in the background.
    * `keepDraft`: the request did not come from the message box, so what is in it stays.
@@ -292,15 +339,7 @@ export function App() {
   ) => {
     setNotice(undefined);
     speech.stop();
-    if (!keepDraft) {
-      setText('');
-      setIncludePage(false);
-      setSelection(undefined);
-      setTabContexts([]);
-      setImages([]);
-      setCommand(undefined);
-      setPicked([]);
-    }
+    if (!keepDraft) clearComposer();
     const taskId = newId();
     setPendingTaskId(taskId);
     toSpeak.current = settings?.voice.speakReplies ? { taskId, byVoice } : undefined;
@@ -320,40 +359,173 @@ export function App() {
     agent.send({ type: 'respond', taskId: question.id, response: { kind: 'answer', text: reply } });
   };
 
-  /** Adds something to the turn under way; it is part of the conversation, and the assistant reads it before its next step. */
-  const addToTurn = async (remark: string) => {
-    if (!activeTask) return;
-    setText('');
-    await conversation.appendUser({ text: remark, tab: tab && { title: tab.title, url: tab.url }, taskId: activeTask.id });
-    agent.send({ type: 'say', taskId: activeTask.id, text: remark });
+  /** Explicitly steers a running multi-step turn; falls back to a follow-up turn if the reply is already finishing. */
+  const steer = (remark: string) => {
+    const trimmed = remark.trim();
+    if (!trimmed || !activeTask || !currentConversationId) return;
+    agent.send({
+      type: 'say',
+      taskId: activeTask.id,
+      conversationId: currentConversationId,
+      text: trimmed,
+      tab: tab && { title: tab.title, url: tab.url },
+      tabId: tab?.id,
+    });
   };
+
+  const handleSteerFromComposer = () => {
+    const prompt = text.trim();
+    if (!prompt || !canSteerTask(activeTask) || !currentConversationId || pendingTaskId) return;
+    if (includePage || selection || tabContexts.length > 0 || images.length > 0 || command || picked.length > 0) return;
+    setText('');
+    steer(prompt);
+  };
+
+  const dispatchQueued = async (item: QueuedMessage) => {
+    if (sendingRef.current || !chatSlot) return;
+    if (item.images.length > 0 && !canAttachImages) {
+      if (currentConversationId) setQueues((previous) => pauseQueue(previous, currentConversationId));
+      showNoVisionNotice();
+      return;
+    }
+    sendingRef.current = true;
+    setSending(true);
+    try {
+      await send(item.text.trim() || t('composer.defaultPrompt'), queuedContexts(item), {
+        keepDraft: true,
+        byVoice: item.byVoice,
+        images: item.images,
+        command: item.command && { name: item.command.name, steps: item.command.steps, startUrl: item.command.startUrl },
+        skills: item.skills.map((skill) => skill.name),
+      });
+    } finally {
+      sendingRef.current = false;
+      setSending(false);
+    }
+  };
+
+  const steerQueued = (item: QueuedMessage) => {
+    if (!currentConversationId || !canSteerTask(activeTask) || !canSteerItem(item)) return;
+    const next = removeQueuedMessage(queuesRef.current, currentConversationId, item.id);
+    queuesRef.current = next;
+    setQueues(next);
+    steer(item.text);
+  };
+
+  const sendQueued = (item: QueuedMessage) => {
+    if (!currentConversationId || activeTask || pendingTaskId || agent.settling || sendingRef.current) return;
+    if (item.images.length > 0 && !canAttachImages) {
+      showNoVisionNotice();
+      return;
+    }
+    const result = takeQueuedMessage(queuesRef.current, currentConversationId, item.id);
+    if (!result.item) return;
+    queuesRef.current = result.queues;
+    setQueues(result.queues);
+    void dispatchQueued(result.item);
+  };
+
+  const editQueued = (item: QueuedMessage) => {
+    if (!currentConversationId) return;
+    const next = removeQueuedMessage(queuesRef.current, currentConversationId, item.id);
+    queuesRef.current = next;
+    setQueues(next);
+    setText((existing) => (existing.trim() ? `${item.text}${item.text ? '\n' : ''}${existing}` : item.text));
+    if (item.pageContext) {
+      if (tab && item.pageContext.url === tab.url) setIncludePage(true);
+      else setTabContexts((previous) => [...previous.filter((c) => c.url !== item.pageContext!.url), item.pageContext!]);
+    }
+    if (item.tabContexts.length > 0) {
+      setTabContexts((previous) => {
+        const urls = new Set(previous.map((c) => c.url));
+        return [...previous, ...item.tabContexts.filter((c) => !urls.has(c.url))];
+      });
+    }
+    if (item.selection) setSelection(item.selection);
+    if (item.images.length > 0) {
+      setImages((previous) => {
+        const merged = [...previous, ...item.images].slice(0, MAX_MESSAGE_IMAGES);
+        imagesRef.current = merged;
+        return merged;
+      });
+    }
+    if (item.command) setCommand(item.command);
+    if (item.skills.length > 0) {
+      setPicked((previous) => {
+        const names = new Set(previous.map((s) => s.name));
+        return [...previous, ...item.skills.filter((s) => !names.has(s.name))];
+      });
+    }
+    setFocusKey((key) => key + 1);
+  };
+
+  // Auto-send the next queued message once the current turn finishes cleanly and its reply is stored.
+  useEffect(() => {
+    if (!currentConversationId || !chatSlot || activeTask || pendingTaskId || agent.settling || sending) return;
+    const entry = queues[currentConversationId];
+    if (!entry || entry.paused || entry.items.length === 0) return;
+    const first = entry.items[0]!;
+    if (first.images.length > 0 && !canAttachImages) {
+      setQueues((previous) => pauseQueue(previous, currentConversationId));
+      showNoVisionNotice();
+      return;
+    }
+    const result = takeQueuedMessage(queues, currentConversationId);
+    if (!result.item) return;
+    queuesRef.current = result.queues;
+    setQueues(result.queues);
+    void dispatchQueued(result.item);
+  }, [currentConversationId, chatSlot, activeTask, pendingTaskId, agent.settling, sending, queues, canAttachImages]);
 
   const handleSend = async (typed = text, { byVoice = false } = {}) => {
     if (sendingRef.current) return;
     sendingRef.current = true;
+    setSending(true);
     try {
       const prompt = typed.trim();
       if (question) return prompt ? await answer(prompt) : undefined;
-      // While the assistant works, what is typed goes to the turn under way.
-      if (activeTask && !pendingTaskId) return prompt ? await addToTurn(prompt) : undefined;
-      if (!chatSlot || activeTask || pendingTaskId) return;
+      if (!chatSlot) return;
       if (images.length > 0 && !canAttachImages) {
         showNoVisionNotice();
         return;
       }
-      const contexts: ContextSnapshot[] = [];
+      const hasAny = Boolean(prompt || includePage || tabContexts.length > 0 || selection || images.length > 0);
+      if (!hasAny) return;
+      const shouldQueue = Boolean(activeTask || pendingTaskId || agent.settling);
+      if (shouldQueue && !currentConversationId) return;
+      let pageContext: ContextSnapshot | undefined;
       if (includePage && tab) {
         try {
-          contexts.push(await capturePage(tab.id));
+          pageContext = await capturePage(tab.id);
         } catch (error) {
           console.error(error);
           showNotice(t('context.captureFailed'));
           return;
         }
       }
-      contexts.push(...tabContexts);
-      if (selection) contexts.push(selection);
-      if (!prompt && contexts.length === 0 && images.length === 0) return;
+      if (shouldQueue && currentConversationId) {
+        const item: QueuedMessage = {
+          id: newId(),
+          text: prompt,
+          pageContext,
+          tabContexts,
+          selection,
+          images,
+          command,
+          skills: picked,
+          byVoice,
+        };
+        const { queues: next, added } = enqueueMessage(queuesRef.current, currentConversationId, item);
+        if (!added) {
+          showNotice(t('queue.limit', { max: MAX_QUEUED_MESSAGES }));
+          return;
+        }
+        queuesRef.current = next;
+        setQueues(next);
+        clearComposer();
+        return;
+      }
+      const contexts = [...(pageContext ? [pageContext] : []), ...tabContexts, ...(selection ? [selection] : [])];
       await send(prompt || t('composer.defaultPrompt'), contexts, {
         byVoice,
         images,
@@ -362,6 +534,7 @@ export function App() {
       });
     } finally {
       sendingRef.current = false;
+      setSending(false);
     }
   };
 
@@ -369,7 +542,7 @@ export function App() {
   const retry = () => {
     const current = conversation.conversation;
     const last = conversation.messages.at(-1);
-    if (!current || !last || activeTask) return;
+    if (!current || !last || activeTask || pendingTaskId || agent.settling) return;
     const taskId = newId();
     setPendingTaskId(taskId);
     agent.send({ type: 'start', taskId, conversationId: current.id, anchorMessageId: last.id, tabId: tab?.id });
@@ -386,7 +559,7 @@ export function App() {
   const regenerate = async () => {
     const current = conversation.conversation;
     const lastUser = conversation.messages.findLast((m) => m.role === 'user');
-    if (!current || !lastUser || !chatSlot || activeTask || pendingTaskId) return;
+    if (!current || !lastUser || !chatSlot || activeTask || pendingTaskId || agent.settling) return;
     // Answers to the assistant's questions carry their turn's id; the turn's request is the first message with it.
     const request = (lastUser.taskId && conversation.messages.find((m) => m.role === 'user' && m.taskId === lastUser.taskId)) || lastUser;
     const taskId = newId();
@@ -398,7 +571,7 @@ export function App() {
   /** Sends a request again with new text: it and everything after it is replaced. Its attachments stay. */
   const editMessage = async (message: MessageRecord, edited: string) => {
     const current = conversation.conversation;
-    if (!current || !chatSlot || activeTask || pendingTaskId) return;
+    if (!current || !chatSlot || activeTask || pendingTaskId || agent.settling) return;
     if ((message.images?.length ?? 0) > 0 && !canAttachImages) {
       showNoVisionNotice();
       return;
@@ -413,6 +586,7 @@ export function App() {
   const runQuickAction = async (id: SlashCommand['id']) => {
     if (sendingRef.current) return;
     sendingRef.current = true;
+    setSending(true);
     try {
       const command = SLASH_COMMANDS.find((c) => c.id === id)!;
       if (!tab || !(await ensureAccess())) return accessNotice();
@@ -431,6 +605,7 @@ export function App() {
       }
     } finally {
       sendingRef.current = false;
+      setSending(false);
     }
   };
 
@@ -452,6 +627,7 @@ export function App() {
       if (task.conversationId === id && ACTIVE_STATUSES.includes(task.status)) agent.send({ type: 'stop', taskId: task.id });
     }
     agent.send({ type: 'release', conversationId: id });
+    setQueues((previous) => clearQueue(previous, id));
     if (conversation.conversation?.id !== id) return;
     if (tab) void unlinkTab(tab.id);
     conversation.reset();
@@ -565,7 +741,9 @@ export function App() {
 
   const hasModel = Boolean(chatSlot);
   const showEmpty = conversation.messages.length === 0 && !pendingTaskId;
-  const busy = Boolean((activeTask && !question) || pendingTaskId);
+  const busy = Boolean((activeTask && !question) || pendingTaskId || agent.settling);
+  const canSteer = Boolean(canSteerTask(activeTask) && !pendingTaskId && currentConversationId);
+  const currentQueue = currentConversationId ? queues[currentConversationId] : undefined;
   const otherTasks = Object.values(agent.tasks).filter(
     (task) => task.conversationId !== conversation.conversation?.id && ACTIVE_STATUSES.includes(task.status),
   );
@@ -680,6 +858,27 @@ export function App() {
             {activeTask && (activeTask.steps.length > 0 || activeTask.waiting) && (
               <AgentControls task={activeTask} onSend={agent.send} />
             )}
+            {currentQueue && currentQueue.items.length > 0 && currentConversationId && (
+              <QueuedMessagesBar
+                items={currentQueue.items}
+                paused={currentQueue.paused}
+                canSteer={canSteer}
+                canSendNow={!activeTask && !pendingTaskId && !agent.settling && hasModel}
+                onSteer={steerQueued}
+                onSendNow={sendQueued}
+                onEdit={editQueued}
+                onRemove={(id) => {
+                  const next = removeQueuedMessage(queuesRef.current, currentConversationId, id);
+                  queuesRef.current = next;
+                  setQueues(next);
+                }}
+                onClear={() => {
+                  const next = clearQueue(queuesRef.current, currentConversationId);
+                  queuesRef.current = next;
+                  setQueues(next);
+                }}
+              />
+            )}
             <Composer
               mode={settings.agent.mode}
               onModeChange={(mode: AgentMode) => void updateSettings((s) => ({ ...s, agent: { ...s.agent, mode } }))}
@@ -720,9 +919,11 @@ export function App() {
               onRemoveImage={(index) => setImages((previous) => previous.filter((_, i) => i !== index))}
               onRemoveTabContext={(url) => setTabContexts((previous) => previous.filter((c) => c.url !== url))}
               onSend={() => void handleSend()}
+              onSteer={handleSteerFromComposer}
               onStop={() => activeTask && agent.send({ type: 'stop', taskId: activeTask.id })}
               busy={busy}
-              canAdd={Boolean(activeTask && !question && !pendingTaskId)}
+              canQueue={Boolean(busy && !question && currentConversationId)}
+              canSteer={canSteer}
               disabled={!hasModel}
               voice={{ state: voice.state, level: voice.level, toggle: toggleVoice }}
             />

@@ -164,6 +164,8 @@ export interface AgentTask {
   maxSteps: number;
   createdAt: number;
   updatedAt: number;
+  /** Remarks the user steered into this running turn, waiting to be read before the next step. */
+  pendingRemarks?: string[];
   /** Replaced by a new reply: emptied and no longer shown; kept for the tabs it grouped. */
   discardedAt?: number;
 }
@@ -191,11 +193,20 @@ export type AgentClientMessage =
   | { type: 'stop'; taskId: string }
   | { type: 'takeOver'; taskId: string }
   | { type: 'respond'; taskId: string; response: WaitResponse }
-  /** Something the user adds while the turn is under way ("not that brand"); the assistant reads it before its next step. */
-  | { type: 'say'; taskId: string; text: string }
+  /** Something the user steers into a running turn ("not that brand"); read before the next step, or promoted to a follow-up turn if the reply is already finishing. */
+  | { type: 'say'; taskId: string; conversationId: string; text: string; tab?: { title: string; url: string }; tabId?: number }
   | { type: 'ping' };
 
-export type AgentServerMessage = { type: 'task'; task: AgentTask };
+export type AgentServerMessage =
+  | {
+      type: 'task';
+      task: AgentTask;
+      /** Set on the final broadcast after the turn's reply is persisted in IndexedDB. */
+      settled?: boolean;
+      /** Set when unconsumed steer remarks immediately start a follow-up turn with this id. */
+      continuedTaskId?: string;
+    }
+  | { type: 'messagesChanged'; conversationId: string };
 
 /** Sent by the in-page overlay buttons and the user-input watcher. */
 export interface OverlayMessage {

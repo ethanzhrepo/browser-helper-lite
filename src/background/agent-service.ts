@@ -15,7 +15,7 @@ import { LOCALES, resolveLocale, resources } from '../i18n/resources';
 import { createTranslator } from '../i18n/translator';
 import { pickSlot } from '../providers/resolve';
 import type { Locale, Settings } from '../shared/types';
-import { appendMessage, db, getMessages, getTasks, markInterruptedTasks, purgeDeleted, saveTask } from '../storage/db';
+import { appendMessage, db, getMessages, getTasks, markInterruptedTasks, newId, purgeDeleted, saveTask } from '../storage/db';
 import { loadSettings, updateSettings, watchSettings } from '../storage/settings';
 import { conversationForTab, linkTab, unlinkTab } from '../storage/tab-conversations';
 import { isExtensionPage } from './trust';
@@ -43,8 +43,7 @@ function updateKeepalive() {
   }
 }
 
-function broadcast(task: AgentTask) {
-  const message: AgentServerMessage = { type: 'task', task };
+function broadcastMessage(message: AgentServerMessage) {
   for (const port of ports) {
     try {
       port.postMessage(message);
@@ -52,6 +51,14 @@ function broadcast(task: AgentTask) {
       ports.delete(port);
     }
   }
+}
+
+function broadcast(task: AgentTask, meta?: { settled?: boolean; continuedTaskId?: string }) {
+  broadcastMessage({ type: 'task', task, ...(meta?.settled ? { settled: true } : {}), ...(meta?.continuedTaskId ? { continuedTaskId: meta.continuedTaskId } : {}) });
+}
+
+function broadcastMessagesChanged(conversationId: string) {
+  broadcastMessage({ type: 'messagesChanged', conversationId });
 }
 
 /** Streaming updates are frequent; the stored copy is written at most twice a second. */
@@ -178,6 +185,17 @@ async function startTask(message: Extract<AgentClientMessage, { type: 'start' }>
       void persist(next);
     },
     onWaiting: (next) => void loadSettings().then((latest) => notifyWaiting(next, latest, t)).catch(() => undefined),
+    onRemarkConsumed: async (text, tab) => {
+      await appendMessage({
+        conversationId: task.conversationId,
+        role: 'user',
+        content: text,
+        ...(tab ? { tab } : {}),
+        status: 'done',
+        taskId: task.id,
+      });
+      broadcastMessagesChanged(task.conversationId);
+    },
     createWatch,
     saveSitePolicy: async (host, policy) => {
       await updateSettings((s) => ({ ...s, sitePolicies: { ...s.sitePolicies, [host]: policy } }));
@@ -185,16 +203,65 @@ async function startTask(message: Extract<AgentClientMessage, { type: 'start' }>
   });
   runners.set(task.id, runner);
   updateKeepalive();
+  let followUp: { taskId: string; text: string; tab?: { title: string; url: string }; tabId?: number } | undefined;
   try {
     await runner.run();
     await finishTask(runner, t);
     await persist(runner.task, { now: true });
-    // Sent after the reply is stored, so the panel can reload it.
-    broadcast(runner.task);
+    const leftover = runner.finishRemarks();
+    const continuedTaskId = runner.task.status === 'done' && !stoppingAll && leftover.length > 0 ? newId() : undefined;
+    if (continuedTaskId) {
+      followUp = {
+        taskId: continuedTaskId,
+        text: leftover.map((r) => r.text).join('\n\n'),
+        tab: leftover.at(-1)?.tab,
+        tabId: runner.task.tabId ?? runner.task.startTabId,
+      };
+    }
+    runners.delete(task.id);
+    // Sent after the reply is stored, so the panel can reload it and dequeue the next item.
+    broadcast(runner.task, { settled: true, ...(continuedTaskId ? { continuedTaskId } : {}) });
   } finally {
+    runner.finishRemarks();
     runners.delete(task.id);
     updateKeepalive();
   }
+  if (followUp) {
+    await startFollowUp(followUp.taskId, task.conversationId, followUp.text, followUp.tab, followUp.tabId);
+  }
+}
+
+function launchTask(message: Extract<AgentClientMessage, { type: 'start' }>) {
+  if (turns.has(message.taskId)) return;
+  turns.set(
+    message.taskId,
+    startTask(message)
+      .catch((error: unknown) => console.error('Could not run the turn', error))
+      .finally(() => turns.delete(message.taskId)),
+  );
+}
+
+/** Promotes a late or unconsumed steer remark into its own turn so the message is never dropped. */
+async function startFollowUp(
+  taskId: string,
+  conversationId: string,
+  text: string,
+  tab: { title: string; url: string } | undefined,
+  tabId: number | undefined,
+): Promise<void> {
+  const trimmed = text.trim();
+  if (!trimmed || stoppingAll) return;
+  const message = await appendMessage({
+    conversationId,
+    role: 'user',
+    content: trimmed,
+    ...(tab ? { tab } : {}),
+    status: 'done',
+    taskId,
+  });
+  broadcastMessagesChanged(conversationId);
+  if (stoppingAll) return;
+  launchTask({ type: 'start', taskId, conversationId, anchorMessageId: message.id, tabId });
 }
 
 /** Titles our tab groups may have, in every UI language. */
@@ -248,14 +315,7 @@ async function closeTabs(taskId: string) {
 function handleClientMessage(message: AgentClientMessage, port: Browser.runtime.Port) {
   switch (message.type) {
     case 'start':
-      if (!turns.has(message.taskId)) {
-        turns.set(
-          message.taskId,
-          startTask(message)
-            .catch((error: unknown) => console.error('Could not run the turn', error))
-            .finally(() => turns.delete(message.taskId)),
-        );
-      }
+      launchTask(message);
       return;
     case 'subscribe':
       for (const runner of runners.values()) port.postMessage({ type: 'task', task: runner.task } satisfies AgentServerMessage);
@@ -266,6 +326,16 @@ function handleClientMessage(message: AgentClientMessage, port: Browser.runtime.
     case 'closeTabs':
       void closeTabs(message.taskId);
       return;
+    case 'say': {
+      const runner = runners.get(message.taskId);
+      if (runner?.say(message.text, message.tab)) return;
+      // The turn already finished before `say` arrived: start a follow-up turn instead of dropping it.
+      const hasTurn = [...runners.values()].some((r) => r.task.conversationId === message.conversationId);
+      if (!hasTurn && !stoppingAll) {
+        void startFollowUp(newId(), message.conversationId, message.text, message.tab, message.tabId);
+      }
+      return;
+    }
     case 'ping':
       return;
   }
@@ -286,9 +356,6 @@ function handleClientMessage(message: AgentClientMessage, port: Browser.runtime.
       break;
     case 'respond':
       runner.respond(message.response);
-      break;
-    case 'say':
-      runner.say(message.text);
       break;
   }
 }

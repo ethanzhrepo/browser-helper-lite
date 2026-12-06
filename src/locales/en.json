@@ -114,8 +114,19 @@
     "imageAlt": "Part of {{site}}",
     "removeCommand": "Remove command",
     "removeSkill": "Remove skill",
-    "placeholderAdd": "Add something while it works…",
-    "add": "Add to this task"
+    "placeholderQueue": "Type next message to queue…",
+    "queue": "Queue next"
+  },
+  "queue": {
+    "nextUp": "Queued · sends when done",
+    "title": "Queued ({{count}})",
+    "paused": "Queue paused ({{count}})",
+    "steer": "Steer",
+    "steerHint": "Send to the running task before its next step",
+    "sendNow": "Send",
+    "remove": "Remove from queue",
+    "clear": "Clear",
+    "limit": "At most {{max}} messages can be queued."
   },
   "context": {
     "unavailable": "This page can't be read",
@@ -431,6 +442,7 @@
   "agent": {
     "groupTitle": "Browser Helper",
     "busy": "A task is already running here. Stop it or wait.",
+    "steeringPending": "Added — will be read before the next step",
     "status": {
       "running": "Working",
       "paused": "Paused",

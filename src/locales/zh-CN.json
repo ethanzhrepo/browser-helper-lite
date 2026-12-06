@@ -113,8 +113,19 @@
     "imageAlt": "{{site}} 的截图",
     "removeCommand": "移除指令",
     "removeSkill": "移除技能",
-    "placeholderAdd": "它在工作，可以随时补充一句…",
-    "add": "补充给这个任务"
+    "placeholderQueue": "输入下一条消息，完成后自动发送…",
+    "queue": "加入队列"
+  },
+  "queue": {
+    "nextUp": "排队中 · 完成后自动发送",
+    "title": "排队中（{{count}}）",
+    "paused": "排队已暂停（{{count}}）",
+    "steer": "插话",
+    "steerHint": "立即发给当前任务，在下一步前读取",
+    "sendNow": "发送",
+    "remove": "移出队列",
+    "clear": "清空",
+    "limit": "最多可排队 {{max}} 条消息。"
   },
   "context": {
     "unavailable": "无法读取此页面",
@@ -425,6 +436,7 @@
   "agent": {
     "groupTitle": "Browser Helper",
     "busy": "这里已有任务在进行，请先停止或等它完成。",
+    "steeringPending": "已插话，将在下一步前读取",
     "status": {
       "running": "正在操作",
       "paused": "已暂停",
