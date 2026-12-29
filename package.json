@@ -24,6 +24,7 @@
     "test:e2e:mcp": "ENABLE_MCP_BRIDGE=true E2E_GRANT_ALL_HOSTS=true wxt build && playwright test mcp",
     "eval": "E2E_GRANT_ALL_HOSTS=true wxt build && playwright test --config tests/eval/playwright.config.ts",
     "screenshots": "E2E_GRANT_ALL_HOSTS=true wxt build && README_SCREENSHOTS=docs/images playwright test readme-screenshots",
+    "demo:video": "node scripts/demo-video.mjs",
     "store:assets": "node scripts/store-assets.mjs",
     "postinstall": "wxt prepare"
   },

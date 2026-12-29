@@ -115,7 +115,7 @@ pnpm store:assets   # docs/store/ 下的截图和宣传图（先 pnpm screenshot
 | tabGroups | > Groups the tabs the assistant opens for a task so the user can see and close them together, and keeps the tabs of watched pages in one collapsed group. |
 | notifications | > Notifies the user when a watched page changes, or when a task running in another tab is waiting for the user's approval. |
 | alarms | > Wakes the extension on the schedule the user chose to look at a watched page again (for example a price the user is waiting to drop). |
-| contextMenus | > Adds "Ask about the selection" and "Summarize this page" to the page's right-click menu. |
+| contextMenus | > Adds "Ask about the selection", "Summarize this page" and an item for asking about a part of the page to the page's right-click menu. |
 | favicon | > Shows the icons of the user's tabs through Chrome's local favicon service, so the extension's pages never load images from the web. |
 | debugger | > Used only while the assistant carries out a task the user asked for, on a site the user granted access to: it sends real mouse and keyboard input through the Chrome DevTools Protocol, because many sites ignore simulated JavaScript events, and takes screenshots of the tab for the model when page text is not enough. Chrome shows its "started debugging this browser" bar the whole time, and the extension detaches when the task ends. The user approves risky steps (payments, deletions, posts) before they happen. |
 | Host permission | > Requested at run time as an optional permission, per site or for all sites, only when the user chooses. The assistant needs it to read pages and act on them in the tabs where the user gives it a task. |
@@ -130,7 +130,7 @@ pnpm store:assets   # docs/store/ 下的截图和宣传图（先 pnpm screenshot
 |---|---|---|
 | Personally identifiable information | 否 | 不主动收集 |
 | Health information | 否 | |
-| Financial and payment information | 否 | 付款页不截图 |
+| Financial and payment information | 否 | 付款页不会自动截图，文字里的卡号会去掉 |
 | Authentication information | **是** | API Key 发给用户选的模型服务商 |
 | Personal communications | **是** | 用户和助手的对话发给模型服务商 |
 | Location | **是** | 按 IP 查国家（api.country.is），并把国家告诉模型 |

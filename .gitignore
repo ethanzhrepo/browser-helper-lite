@@ -11,3 +11,4 @@ test-results
 playwright-report
 coverage
 eval-results
+.DS_Store

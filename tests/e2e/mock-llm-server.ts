@@ -363,15 +363,15 @@ function completion(content: string | null) {
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Streams a reply as OpenAI-compatible SSE: text in pieces, then tool calls. */
-async function streamReply(res: import('node:http').ServerResponse, reply: Reply) {
+async function streamReply(res: import('node:http').ServerResponse, reply: Reply, chunkSize = 24, delayMs = 15) {
   res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
   const chunk = (delta: object, finish: string | null = null) =>
     `data: ${JSON.stringify({ id: 'c1', object: 'chat.completion.chunk', created: 1, model: MOCK_MODEL, choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
   res.write(chunk({ role: 'assistant', content: '' }));
-  const pieces = reply.text.match(/[\s\S]{1,24}/g) ?? [];
+  const pieces = reply.text.match(new RegExp(`[\\s\\S]{1,${chunkSize}}`, 'g')) ?? [];
   for (const piece of pieces) {
     res.write(chunk({ content: piece }));
-    await sleep(15);
+    await sleep(delayMs);
   }
   reply.calls.forEach((call, index) => {
     const id = `call_${Date.now()}_${index}`;
@@ -385,7 +385,11 @@ async function streamReply(res: import('node:http').ServerResponse, reply: Reply
 
 export interface MockOptions {
   /** Plays the assistant instead of the scripted test scenarios. */
-  assistant?: (messages: ChatMessage[]) => Reply;
+  assistant?: (messages: ChatMessage[]) => Reply | Promise<Reply>;
+  /** Characters per SSE text chunk (defaults to 24). */
+  streamChunkSize?: number;
+  /** Delay between SSE text chunks in ms (defaults to 15). */
+  streamDelayMs?: number;
   /** Extra pages by path. */
   pages?: Record<string, string>;
   /** What the `extract` tool's model answers. */
@@ -403,7 +407,7 @@ export interface MockOptions {
  * /v1/chat/completions, and a test page. No CORS headers on purpose, so the
  * extension must rely on its host permission like it does for real providers.
  */
-export async function startMockServer({ assistant = scriptedAssistant, pages = {}, extractAnswer, search, fetchPage, files }: MockOptions = {}) {
+export async function startMockServer({ assistant = scriptedAssistant, streamChunkSize = 24, streamDelayMs = 15, pages = {}, extractAnswer, search, fetchPage, files }: MockOptions = {}) {
   const chatRequests: ChatRequest[] = [];
   const extractRequests: ChatRequest[] = [];
   const lookRequests: ChatRequest[] = [];
@@ -551,7 +555,8 @@ export async function startMockServer({ assistant = scriptedAssistant, pages = {
         return void res.writeHead(200, { 'content-type': 'application/json' }).end(completion('The product with the braided black cable is Cable B.'));
       }
       chatRequests.push(body);
-      return void (await streamReply(res, body.tools ? assistant(body.messages) : { text: MOCK_REPLY.join(''), calls: [] }));
+      const reply = body.tools ? await assistant(body.messages) : { text: MOCK_REPLY.join(''), calls: [] };
+      return void (await streamReply(res, reply, streamChunkSize, streamDelayMs));
     }
     res.writeHead(404).end();
   });
