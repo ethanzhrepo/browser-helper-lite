@@ -18,7 +18,8 @@
   "menu": {
     "askSelection": "Interroger sur « %s »",
     "summarize": "Résumer cette page",
-    "askRegion": "Poser une question sur une partie de la page"
+    "askRegion": "Poser une question sur une partie de la page",
+    "shareTabMcp": "Partager / retirer cet onglet pour MCP"
   },
   "welcome": {
     "title": "Deux étapes pour commencer",
@@ -261,7 +262,8 @@
       "agent": "Agent",
       "search": "Recherche",
       "voice": "Voix",
-      "skills": "Compétences"
+      "skills": "Compétences",
+      "mcp": "Serveur MCP"
     }
   },
   "connections": {
@@ -990,5 +992,119 @@
       }
     },
     "uses": "Utilise : {{names}}"
+  },
+  "mcp": {
+    "title": "Serveur MCP",
+    "description": "Exposez Chrome à des agents IA externes (Antigravity / agy, Codex, Claude Code, Cursor) via un pont MCP local tout en conservant les règles de site, la protection des pages sensibles et les validations humaines.",
+    "enableLabel": "Activer le contrôle MCP externe",
+    "enableHint": "Désactivé par défaut. Une fois activé, l’extension se connecte au pont local browser-helper-mcp sur 127.0.0.1. Désactivez-le à tout moment pour tout couper.",
+    "unavailable": "Le pont MCP est désactivé dans cette version.",
+    "status": {
+      "disabled": "Désactivé",
+      "connecting": "En attente du pont local sur 127.0.0.1:{{port}}",
+      "connected": "Connecté ({{count}} clients actifs)",
+      "authError": "Jeton d’appairage invalide"
+    },
+    "reconnect": "Reconnecter",
+    "activeSessions": "Clients externes connectés",
+    "injectionFlag": "Protection contre l’injection active",
+    "sessionTabs_one": "{{count}} onglet",
+    "sessionTabs_many": "{{count}} onglets",
+    "sessionTabs_other": "{{count}} onglets",
+    "disconnect": "Déconnecter",
+    "portLabel": "Port du pont local",
+    "portHint": "Boucle locale uniquement (127.0.0.1). Par défaut : 19222.",
+    "tokenLabel": "Jeton d’appairage",
+    "tokenHint": "Stocké uniquement sur cette machine (mode 0600), jamais inclus dans les sauvegardes ou fichiers clients.",
+    "showToken": "Afficher le jeton",
+    "hideToken": "Masquer le jeton",
+    "copy": "Copier",
+    "copied": "Copié",
+    "rotateToken": "Régénérer le jeton",
+    "tabScopeTitle": "Portée d’accès aux onglets",
+    "tabScopes": {
+      "mcpOnly": "Groupe d’onglets MCP dédié uniquement (Recommandé)",
+      "mcpOnlyHint": "Les agents externes voient uniquement les onglets ouverts dans leur groupe MCP et ceux partagés via le menu contextuel.",
+      "activeAndMcp": "Onglet actif + onglets MCP",
+      "activeAndMcpHint": "Les agents externes peuvent aussi consulter et piloter l’onglet actif de votre fenêtre.",
+      "allAllowed": "Tous les onglets autorisés",
+      "allAllowedHint": "Les agents externes peuvent lister tous les onglets non restreints et non bloqués par vos règles de site."
+    },
+    "modeLabel": "Mode d’autorisation MCP",
+    "modeHint": "Définit ce que les agents externes peuvent faire avant confirmation. Les actions à haut risque (L3) et pages sensibles demandent toujours confirmation.",
+    "modes": {
+      "followAgent": "Suivre le mode de l’assistant",
+      "query": "Lecture seule",
+      "manual": "Approbation manuelle",
+      "auto": "Automatique (confirmer haut risque et pages sensibles)"
+    },
+    "approvalBehaviorLabel": "Quand une validation est requise",
+    "approvalBehaviorHint": "Les agents externes tournent souvent sans le panneau latéral ouvert.",
+    "approvalBehaviors": {
+      "popup": "Afficher une fenêtre de confirmation Chrome (Recommandé)",
+      "deny": "Refuser automatiquement (mode sans interface)"
+    },
+    "timeoutLabel": "Délai d’expiration (secondes)",
+    "timeoutHint": "Les demandes sans réponse expirent automatiquement (15–600 s).",
+    "siteRulesHint": "Les règles de site et permissions Chrome s’appliquent aussi à toutes les requêtes MCP.",
+    "manageSiteRules": "Gérer les règles de site",
+    "clients": {
+      "agy": "Antigravity (agy)",
+      "codex": "Codex",
+      "claude": "Claude Code",
+      "cursor": "Cursor",
+      "generic": "MCP générique"
+    },
+    "connect": {
+      "title": "Connecter des agents externes",
+      "description": "Configurez votre agent local une fois. Les fichiers de configuration clients ne contiennent aucun jeton.",
+      "withSkill": "Installer aussi le Skill d’utilisation (bonnes pratiques DOM, sécurité et passage de relais)",
+      "setupHint": "Exécutez cette commande dans votre terminal, puis collez le jeton ci-dessus. Les identifiants sont enregistrés dans ~/.browser-helper-lite/mcp.json (mode 0600).",
+      "agentPromptTitle": "Ou laissez votre agent se configurer lui-même",
+      "agentPromptHint": "Collez cette instruction dans Antigravity, Codex ou Claude Code pour qu’il configure MCP et vérifie browser_list_tabs.",
+      "copyAgentPrompt": "Copier l’instruction",
+      "manualTitle": "Extraits de configuration manuelle (JSON / TOML / HTTP)",
+      "configPathLabel": "Fichier :",
+      "stdioLabel": "Stdio (Recommandé, sans jeton)",
+      "httpLabel": "Streamable HTTP",
+      "skillExportTitle": "Exporter le Skill ou le pack Plugin",
+      "skillExportHint": "Téléchargez une archive Agent Skill (.zip) ou un pack Plugin sans jeton (plugin.json + mcp_config.json + SKILL.md).",
+      "downloadSkill": "Télécharger le Skill (.zip)",
+      "copySkillMd": "Copier SKILL.md",
+      "downloadPlugin": "Télécharger le Plugin (.zip)"
+    },
+    "audit": {
+      "title": "Activité MCP récente",
+      "hint": "Conservé pour cette session uniquement (200 appels max, jamais sauvegardé).",
+      "clear": "Effacer",
+      "empty": "Aucun appel MCP externe enregistré pour cette session.",
+      "colTime": "Heure",
+      "colClient": "Client",
+      "colTool": "Outil",
+      "colSite": "Cible",
+      "colResult": "Résultat",
+      "outcomes": {
+        "done": "OK",
+        "rejected": "Bloqué",
+        "error": "Erreur",
+        "timeout": "Expiré",
+        "cancelled": "Annulé"
+      }
+    },
+    "overlay": {
+      "running": "MCP ({{client}}) agit sur cette page"
+    },
+    "approval": {
+      "notificationTitle": "Demande MCP de {{client}}",
+      "title": "Validation MCP",
+      "fromClient": "Demandé par {{client}}",
+      "loading": "Chargement…",
+      "resolved": "Cette demande a déjà été traitée ou a expiré.",
+      "close": "Fermer",
+      "actionLabel": "Action",
+      "allowSession": "Autoriser pour cette session",
+      "permissionHint": "{{client}} demande l’accès à {{origin}} via Browser Helper Lite.",
+      "focusTab": "Aller à l’onglet"
+    }
   }
 }

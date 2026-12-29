@@ -18,7 +18,8 @@
   "menu": {
     "askSelection": "询问「%s」",
     "summarize": "总结此页",
-    "askRegion": "框选提问"
+    "askRegion": "框选提问",
+    "shareTabMcp": "向 MCP 共享 / 取消共享当前标签页"
   },
   "welcome": {
     "title": "两步开始使用",
@@ -259,7 +260,8 @@
       "agent": "Agent",
       "search": "搜索",
       "voice": "语音",
-      "skills": "技能"
+      "skills": "技能",
+      "mcp": "MCP 服务"
     }
   },
   "connections": {
@@ -964,5 +966,117 @@
       }
     },
     "uses": "用到：{{names}}"
+  },
+  "mcp": {
+    "title": "MCP 服务",
+    "description": "通过本地回环 MCP 桥接向外部 AI Agent（Antigravity / agy、Codex、Claude Code、Cursor 等）开放浏览器操控能力，同时强制保留所有站点规则、敏感页拦截与人工审批。",
+    "enableLabel": "启用 MCP 外部控制",
+    "enableHint": "默认关闭。开启后扩展将连接本机 127.0.0.1 上的 browser-helper-mcp 桥接；随时关闭即可立即断开全部外部会话。",
+    "unavailable": "当前构建未包含 MCP 桥接功能。",
+    "status": {
+      "disabled": "已关闭",
+      "connecting": "等待本机 Bridge 启动（127.0.0.1:{{port}}）",
+      "connected": "已连接（{{count}} 个活跃客户端）",
+      "authError": "配对密钥不匹配"
+    },
+    "reconnect": "立即重连",
+    "activeSessions": "已连接的外部客户端",
+    "injectionFlag": "已触发注入谨慎模式",
+    "sessionTabs_other": "{{count}} 个标签页",
+    "disconnect": "断开",
+    "portLabel": "本地桥接端口",
+    "portHint": "仅监听本机回环（127.0.0.1），默认 19222。",
+    "tokenLabel": "配对密钥",
+    "tokenHint": "仅保存在本机（0600 权限），永不导出到备份或写入客户端配置文件。",
+    "showToken": "显示密钥",
+    "hideToken": "隐藏密钥",
+    "copy": "复制",
+    "copied": "已复制",
+    "rotateToken": "重新生成密钥",
+    "tabScopeTitle": "标签页访问范围",
+    "tabScopes": {
+      "mcpOnly": "仅限 MCP 专用标签组（推荐）",
+      "mcpOnlyHint": "外部 Agent 只能看到和操控自己在专属 MCP 标签组里打开的标签页，以及你在页面右键菜单中显式共享的标签页。",
+      "activeAndMcp": "当前活跃标签页 + MCP 标签组",
+      "activeAndMcpHint": "允许外部 Agent 同时查看和操作你当前窗口正在浏览的标签页。",
+      "allAllowed": "所有已授权标签页",
+      "allAllowedHint": "允许外部 Agent 列出并切换到任意非受限且未被网站规则禁止的标签页。"
+    },
+    "modeLabel": "MCP 操作权限模式",
+    "modeHint": "决定外部 Agent 在触发人工确认前可执行哪些操作。L3 高危操作与敏感页面始终需要确认。",
+    "modes": {
+      "followAgent": "跟随内置助手模式",
+      "query": "仅查询（只读）",
+      "manual": "手动批准（每次页面改动确认）",
+      "auto": "自动（高危操作与敏感页确认）"
+    },
+    "approvalBehaviorLabel": "需要人工审批时的处理方式",
+    "approvalBehaviorHint": "在终端里运行外部 Agent 时，侧边栏通常未打开。",
+    "approvalBehaviors": {
+      "popup": "弹出 Chrome 独立审批窗口（推荐）",
+      "deny": "自动拒绝并返回原因（无头模式）"
+    },
+    "timeoutLabel": "审批超时时间（秒）",
+    "timeoutHint": "超时未响应将自动拒绝并通知外部 Agent（15–600 秒）。",
+    "siteRulesHint": "所有网站规则（禁止、只读、每步确认）与 Chrome 站点权限对 MCP 调用同样生效。",
+    "manageSiteRules": "管理网站规则",
+    "clients": {
+      "agy": "Antigravity (agy)",
+      "codex": "Codex",
+      "claude": "Claude Code",
+      "cursor": "Cursor",
+      "generic": "通用 MCP"
+    },
+    "connect": {
+      "title": "接入外部 Agent",
+      "description": "配对一次即可在多个 Agent 中使用，客户端配置文件本身不含明文密钥。",
+      "withSkill": "同时安装配套使用指南 Skill（教外部 Agent 优先用 DOM 省 token、合理交接并遵守安全边界）",
+      "setupHint": "在终端运行该命令，按提示粘贴上方配对密钥。密钥会安全写入 ~/.browser-helper-lite/mcp.json（0600 权限）。",
+      "agentPromptTitle": "或者，直接让 Agent 自己完成配置",
+      "agentPromptHint": "复制下方短指令粘贴进 Antigravity、Codex 或 Claude Code 对话框，让 Agent 自行接入并调用 browser_list_tabs 验证。",
+      "copyAgentPrompt": "复制自动接入指令",
+      "manualTitle": "手动配置代码片段（JSON / TOML / HTTP）",
+      "configPathLabel": "配置文件路径：",
+      "stdioLabel": "Stdio 方式（推荐，不含明文密钥）",
+      "httpLabel": "Streamable HTTP 方式",
+      "skillExportTitle": "导出配套 Skill 或 Plugin 安装包",
+      "skillExportHint": "导出标准 Agent Skill 压缩包（SKILL.md），或适用于 Antigravity 等客户端的无密钥 Plugin 压缩包（含 plugin.json + mcp_config.json + SKILL.md）。",
+      "downloadSkill": "下载 Skill (.zip)",
+      "copySkillMd": "复制 SKILL.md",
+      "downloadPlugin": "下载 Plugin (.zip)"
+    },
+    "audit": {
+      "title": "最近 MCP 调用记录",
+      "hint": "仅保存在本次浏览器会话内存中（最多 200 条，不参与备份导出）。",
+      "clear": "清空",
+      "empty": "本次会话暂无外部 MCP 调用记录。",
+      "colTime": "时间",
+      "colClient": "客户端",
+      "colTool": "工具",
+      "colSite": "目标",
+      "colResult": "结果",
+      "outcomes": {
+        "done": "已完成",
+        "rejected": "已拦截",
+        "error": "出错",
+        "timeout": "超时",
+        "cancelled": "已取消"
+      }
+    },
+    "overlay": {
+      "running": "外部 MCP（{{client}}）正在操作此页面"
+    },
+    "approval": {
+      "notificationTitle": "来自 {{client}} 的 MCP 请求",
+      "title": "MCP 操作审批",
+      "fromClient": "调用方：{{client}}",
+      "loading": "正在加载请求…",
+      "resolved": "该请求已处理或已过期。",
+      "close": "关闭",
+      "actionLabel": "操作",
+      "allowSession": "本次会话允许",
+      "permissionHint": "{{client}} 请求通过 Browser Helper Lite 访问 {{origin}}。",
+      "focusTab": "切换到标签页"
+    }
   }
 }

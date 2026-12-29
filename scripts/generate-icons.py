@@ -1,4 +1,5 @@
-"""Generate the extension icons (public/icon/{16,32,48,128}.png).
+"""Generate the extension icons (public/icon/{16,32,48,128}.png) and the
+Chrome Web Store icon (docs/store/store-icon-128.png).
 
 Run with: python3 scripts/generate-icons.py
 """
@@ -8,6 +9,7 @@ from PIL import Image, ImageDraw
 
 SIZE = 512
 OUT_DIR = Path(__file__).resolve().parent.parent / "public" / "icon"
+STORE_DIR = Path(__file__).resolve().parent.parent / "docs" / "store"
 
 
 def draw_master() -> Image.Image:
@@ -40,6 +42,11 @@ def main() -> None:
     master = draw_master()
     for size in (16, 32, 48, 128):
         master.resize((size, size), Image.LANCZOS).save(OUT_DIR / f"{size}.png")
+    # The store wants 128x128 with the artwork in the middle 96x96 and 16px of transparent padding around it.
+    store = Image.new("RGBA", (128, 128), (0, 0, 0, 0))
+    store.paste(master.resize((96, 96), Image.LANCZOS), (16, 16))
+    STORE_DIR.mkdir(parents=True, exist_ok=True)
+    store.save(STORE_DIR / "store-icon-128.png")
 
 
 if __name__ == "__main__":

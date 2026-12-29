@@ -1,6 +1,7 @@
-import { Bot, Database, Info, Languages, Mic, PartyPopper, Plug, Puzzle, Search, ShieldCheck, SlidersHorizontal, X } from 'lucide-react';
+import { Bot, Cable, Database, Info, Languages, Mic, PartyPopper, Plug, Puzzle, Search, ShieldCheck, SlidersHorizontal, X } from 'lucide-react';
 import { useEffect, useState, type ComponentType, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { ENABLE_MCP_BRIDGE } from '../../src/shared/build-flags';
 import type { Settings } from '../../src/shared/types';
 import { BrandMark } from '../../src/ui/Button';
 import { useSettings } from '../../src/ui/useSettings';
@@ -9,18 +10,26 @@ import { AgentSection } from './AgentSection';
 import { ConnectionsSection } from './ConnectionsSection';
 import { DataSection } from './DataSection';
 import { LanguageSection } from './LanguageSection';
+import { McpSection } from './McpSection';
 import { SearchSection } from './SearchSection';
 import { SitesSection } from './SitesSection';
 import { SkillsSection } from './SkillsSection';
 import { SlotsSection } from './SlotsSection';
 import { VoiceSection } from './VoiceSection';
 
-type SectionId = 'providers' | 'models' | 'agent' | 'skills' | 'search' | 'voice' | 'sites' | 'language' | 'data' | 'about';
+type SectionId = 'providers' | 'models' | 'agent' | 'mcp' | 'skills' | 'search' | 'voice' | 'sites' | 'language' | 'data' | 'about';
 
-const SECTIONS: { id: SectionId; icon: ComponentType<{ className?: string }>; render: (s: Settings) => ReactNode }[] = [
+interface SectionEntry {
+  id: SectionId;
+  icon: ComponentType<{ className?: string }>;
+  render: (s: Settings) => ReactNode;
+}
+
+const SECTIONS: SectionEntry[] = [
   { id: 'providers', icon: Plug, render: (s) => <ConnectionsSection settings={s} /> },
   { id: 'models', icon: SlidersHorizontal, render: (s) => <SlotsSection settings={s} /> },
   { id: 'agent', icon: Bot, render: (s) => <AgentSection settings={s} /> },
+  ...(ENABLE_MCP_BRIDGE ? [{ id: 'mcp', icon: Cable, render: (s) => <McpSection settings={s} /> } satisfies SectionEntry] : []),
   { id: 'skills', icon: Puzzle, render: (s) => <SkillsSection settings={s} /> },
   { id: 'search', icon: Search, render: (s) => <SearchSection settings={s} /> },
   { id: 'voice', icon: Mic, render: (s) => <VoiceSection settings={s} /> },

@@ -18,7 +18,8 @@
   "menu": {
     "askSelection": "Ask about “%s”",
     "summarize": "Summarize this page",
-    "askRegion": "Ask about a part of this page"
+    "askRegion": "Ask about a part of this page",
+    "shareTabMcp": "Share / unshare this tab with MCP"
   },
   "welcome": {
     "title": "Two steps to get started",
@@ -260,7 +261,8 @@
       "agent": "Agent",
       "search": "Search",
       "voice": "Voice",
-      "skills": "Skills"
+      "skills": "Skills",
+      "mcp": "MCP Server"
     }
   },
   "connections": {
@@ -977,5 +979,118 @@
       }
     },
     "uses": "Uses: {{names}}"
+  },
+  "mcp": {
+    "title": "MCP Server",
+    "description": "Expose Chrome to external AI agents (Antigravity / agy, Codex, Claude Code, Cursor) over a local loopback MCP bridge while keeping all site rules, sensitive-page checks, and human approvals enforced.",
+    "enableLabel": "Enable external MCP control",
+    "enableHint": "Off by default. When turned on, this extension connects to your local browser-helper-mcp bridge on 127.0.0.1. Turn off at any time to disconnect immediately.",
+    "unavailable": "MCP bridge support is disabled in this build.",
+    "status": {
+      "disabled": "Disabled",
+      "connecting": "Waiting for local bridge on 127.0.0.1:{{port}}",
+      "connected": "Connected ({{count}} active clients)",
+      "authError": "Pairing token mismatch"
+    },
+    "reconnect": "Reconnect",
+    "activeSessions": "Connected external clients",
+    "injectionFlag": "Injection guard active",
+    "sessionTabs_one": "{{count}} tab",
+    "sessionTabs_other": "{{count}} tabs",
+    "disconnect": "Disconnect",
+    "portLabel": "Local bridge port",
+    "portHint": "Loopback only (127.0.0.1). Default is 19222.",
+    "tokenLabel": "Pairing token",
+    "tokenHint": "Stored only on this machine (mode 0600) and never exported in backups or client configs.",
+    "showToken": "Show token",
+    "hideToken": "Hide token",
+    "copy": "Copy",
+    "copied": "Copied",
+    "rotateToken": "Regenerate pairing token",
+    "tabScopeTitle": "Tab access scope",
+    "tabScopes": {
+      "mcpOnly": "Dedicated MCP tab group only (Recommended)",
+      "mcpOnlyHint": "External agents only see tabs they open in their own MCP tab group, plus tabs you explicitly share via the page right-click menu.",
+      "activeAndMcp": "Current active tab + MCP tabs",
+      "activeAndMcpHint": "External agents can also inspect and operate the active tab in your focused window.",
+      "allAllowed": "All allowed tabs",
+      "allAllowedHint": "External agents can list and switch across all non-restricted tabs not blocked by your site rules."
+    },
+    "modeLabel": "Permission mode for MCP",
+    "modeHint": "Controls what external agents can do before asking for confirmation. High-risk actions (L3) and sensitive pages always require approval.",
+    "modes": {
+      "followAgent": "Follow Agent mode",
+      "query": "Query only (read-only)",
+      "manual": "Manual approval (confirm page changes)",
+      "auto": "Auto (confirm high-risk & sensitive pages)"
+    },
+    "approvalBehaviorLabel": "When approval is required",
+    "approvalBehaviorHint": "External agents often run in a terminal without the side panel open.",
+    "approvalBehaviors": {
+      "popup": "Show Chrome approval popup (Recommended)",
+      "deny": "Auto-deny and return reason (headless)"
+    },
+    "timeoutLabel": "Approval timeout (seconds)",
+    "timeoutHint": "Pending popups auto-reject after this many seconds (15–600).",
+    "siteRulesHint": "Site policies (blocked, read-only, confirm each) and Chrome host permissions apply to all MCP requests.",
+    "manageSiteRules": "Manage site rules",
+    "clients": {
+      "agy": "Antigravity (agy)",
+      "codex": "Codex",
+      "claude": "Claude Code",
+      "cursor": "Cursor",
+      "generic": "Generic MCP"
+    },
+    "connect": {
+      "title": "Connect external agents",
+      "description": "Configure your local CLI or agent once. Client config files stay completely token-free.",
+      "withSkill": "Also install companion usage Skill (teaches agents DOM-first browsing, hand-off, and safety rules)",
+      "setupHint": "Run this command in your terminal, then paste the pairing token above when prompted. Credentials are saved to ~/.browser-helper-lite/mcp.json (mode 0600).",
+      "agentPromptTitle": "Or let your agent configure itself",
+      "agentPromptHint": "Paste a short setup prompt into Antigravity, Codex, or Claude Code so the agent configures MCP and tests browser_list_tabs for you.",
+      "copyAgentPrompt": "Copy setup prompt",
+      "manualTitle": "Manual configuration snippets (JSON / TOML / HTTP)",
+      "configPathLabel": "Config file:",
+      "stdioLabel": "Stdio (Recommended, token-free)",
+      "httpLabel": "Streamable HTTP",
+      "skillExportTitle": "Export companion Skill or Plugin bundle",
+      "skillExportHint": "Download a standard Agent Skill zip (SKILL.md) or a token-free Antigravity Plugin bundle (plugin.json + mcp_config.json + SKILL.md).",
+      "downloadSkill": "Download Skill (.zip)",
+      "copySkillMd": "Copy SKILL.md",
+      "downloadPlugin": "Download Plugin (.zip)"
+    },
+    "audit": {
+      "title": "Recent MCP activity",
+      "hint": "Stored in this browser session only (up to 200 calls, never included in backups).",
+      "clear": "Clear",
+      "empty": "No external MCP tool calls recorded in this session yet.",
+      "colTime": "Time",
+      "colClient": "Client",
+      "colTool": "Tool",
+      "colSite": "Target",
+      "colResult": "Result",
+      "outcomes": {
+        "done": "Done",
+        "rejected": "Blocked",
+        "error": "Error",
+        "timeout": "Timed out",
+        "cancelled": "Cancelled"
+      }
+    },
+    "overlay": {
+      "running": "MCP ({{client}}) is working here"
+    },
+    "approval": {
+      "notificationTitle": "MCP request from {{client}}",
+      "title": "MCP Approval",
+      "fromClient": "Requested by {{client}}",
+      "loading": "Loading request…",
+      "resolved": "This request has already been resolved or expired.",
+      "close": "Close",
+      "actionLabel": "Action",
+      "allowSession": "Allow for this session",
+      "permissionHint": "{{client}} wants Browser Helper Lite to access {{origin}}.",
+      "focusTab": "Go to tab"
+    }
   }
 }

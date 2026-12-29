@@ -1,0 +1,41 @@
+{
+  "name": "browser-helper-mcp",
+  "version": "0.1.0",
+  "description": "Zero-dependency local MCP bridge (stdio + Streamable HTTP) for Browser Helper Lite Chrome extension",
+  "license": "Apache-2.0",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ethanzhrepo/browser-helper-lite.git",
+    "directory": "packages/mcp-bridge"
+  },
+  "homepage": "https://github.com/ethanzhrepo/browser-helper-lite#readme",
+  "bugs": {
+    "url": "https://github.com/ethanzhrepo/browser-helper-lite/issues"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "chrome-extension",
+    "browser-automation",
+    "browser-helper-lite",
+    "antigravity",
+    "codex",
+    "claude-code",
+    "cursor"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "bin": {
+    "browser-helper-mcp": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  }
+}

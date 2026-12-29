@@ -22,10 +22,14 @@ export function Section({ title, description, actions, children }: {
   );
 }
 
-export function Card({ children, className = '' }: { children: ReactNode; className?: string }) {
+export function Card({ children, className = '', 'data-testid': testId }: { children: ReactNode; className?: string; 'data-testid'?: string }) {
   // Default padding only when the caller sets none (Tailwind can't override by class order).
   const padding = /(^|\s)p-\S+/.test(className) ? '' : 'p-4';
-  return <div className={`rounded-xl border border-line bg-surface shadow-soft ${padding} ${className}`}>{children}</div>;
+  return (
+    <div className={`rounded-xl border border-line bg-surface shadow-soft ${padding} ${className}`} data-testid={testId}>
+      {children}
+    </div>
+  );
 }
 
 export function Field({ label, hint, htmlFor, children }: {

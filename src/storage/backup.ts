@@ -19,7 +19,19 @@ import {
 import { keepLegacySkills, listInstalledSkills, restoreSkills } from '../skills/store';
 import { MAX_KDF_ITERATIONS, MIN_KDF_ITERATIONS, seal, unseal, type Sealed } from './backup-crypto';
 import { db } from './db';
-import { loadSecrets, loadSettings, MAX_MAX_STEPS, MIN_MAX_STEPS, replaceSettings, withDefaults } from './settings';
+import {
+  loadSecrets,
+  loadSettings,
+  MAX_MAX_STEPS,
+  MAX_MCP_APPROVAL_TIMEOUT,
+  MAX_MCP_PORT,
+  MCP_TOKEN_SECRET_ID,
+  MIN_MAX_STEPS,
+  MIN_MCP_APPROVAL_TIMEOUT,
+  MIN_MCP_PORT,
+  replaceSettings,
+  withDefaults,
+} from './settings';
 
 // Zod's JIT uses eval, which the extension's CSP forbids.
 z.config({ jitless: true });
@@ -37,7 +49,8 @@ const modelRef = z.object({ connectionId: z.string(), modelId: z.string() });
 const errorInfo = z.object({ code: z.string(), message: z.string(), status: z.number().optional() });
 
 const connectionSchema = z.looseObject({
-  id: z.string().min(1),
+  // Reject reserved secret namespace prefixes so a crafted backup cannot collide with search/MCP keys.
+  id: z.string().min(1).refine((id) => !id.startsWith('search:') && !id.startsWith('mcp:'), 'Reserved connection id'),
   vendor: z.enum(['openai', 'anthropic', 'google', 'deepseek', 'openai-compatible']),
   name: z.string(),
   baseURL: z.string(),
@@ -101,6 +114,16 @@ const settingsSchema = z.looseObject({
       added: z.array(z.string().max(253)).max(MAX_SOCIAL_SITES),
       removed: z.array(z.string().max(253)).max(MAX_SOCIAL_SITES),
       pages: z.number().int().min(1).max(MAX_SOCIAL_PAGES),
+    })
+    .optional(),
+  mcp: z
+    .looseObject({
+      enabled: z.boolean().optional(),
+      port: z.number().int().min(MIN_MCP_PORT).max(MAX_MCP_PORT).optional(),
+      tabScope: z.enum(['mcpOnly', 'activeAndMcp', 'allAllowed']).optional(),
+      mode: z.enum(['followAgent', 'query', 'auto', 'manual']).optional(),
+      approvalBehavior: z.enum(['popup', 'deny']).optional(),
+      approvalTimeoutSeconds: z.number().int().min(MIN_MCP_APPROVAL_TIMEOUT).max(MAX_MCP_APPROVAL_TIMEOUT).optional(),
     })
     .optional(),
   commands: z.array(savedCommand.extend({ id: z.string().min(1), prompt: z.string(), createdAt: z.number() })).optional(),
@@ -285,12 +308,17 @@ export interface Backup {
 }
 
 export async function buildBackup({ includeKeys, includeConversations = true }: { includeKeys: boolean; includeConversations?: boolean }): Promise<Backup> {
+  const rawSecrets = includeKeys ? await loadSecrets() : undefined;
+  // Never export the machine-local MCP pairing token in any backup file.
+  const secrets = rawSecrets
+    ? Object.fromEntries(Object.entries(rawSecrets).filter(([id]) => id !== MCP_TOKEN_SECRET_ID))
+    : undefined;
   const backup: Backup = {
     app: BACKUP_APP,
     version: BACKUP_VERSION,
     exportedAt: Date.now(),
     settings: await loadSettings(),
-    ...(includeKeys ? { secrets: await loadSecrets() } : {}),
+    ...(secrets ? { secrets } : {}),
   };
   // Installed skills go with the settings.
   const skills = await listInstalledSkills();
@@ -379,9 +407,12 @@ export async function restoreBackup(backup: Backup): Promise<RestoreSummary> {
     // A backup of 0.3.0 has its installed skills in the settings; they go to the database (see below).
     legacySkills = next.skills.installed ?? [];
     next.skills = { off: next.skills.off };
+    // Never silently enable external MCP browser control from a restored backup file.
+    next.mcp = { ...next.mcp, enabled: false };
     const secrets: Record<string, string> = {};
     const sameAddress = (a: string, b: string) => normalizeBaseURL(a).toLowerCase() === normalizeBaseURL(b).toLowerCase();
     for (const connection of next.connections) {
+      if (connection.id.startsWith('search:') || connection.id.startsWith('mcp:')) continue;
       const before = current.connections.find((c) => c.id === connection.id);
       const imported = backup.secrets?.[connection.id];
       if (imported) secrets[connection.id] = imported;

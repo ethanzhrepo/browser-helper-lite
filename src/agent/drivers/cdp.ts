@@ -9,6 +9,8 @@ import { parseKeyCombo } from '../keys';
 export class CdpDriver {
   private attached = new Set<number>();
   private mouse = new Map<number, { x: number; y: number }>();
+  /** Set by detachAll: an input still under way must not attach the debugger again, as nothing would detach it. */
+  private closed = false;
 
   constructor(private readonly onDetached: (tabId: number, reason: string) => void) {
     browser.debugger.onDetach.addListener(this.handleDetach);
@@ -22,12 +24,25 @@ export class CdpDriver {
   };
 
   async attach(tabId: number): Promise<void> {
+    if (this.closed) throw new Error('The debugger was let go.');
     if (this.attached.has(tabId)) return;
     await browser.debugger.attach({ tabId }, '1.3');
+    if (this.closed) {
+      await browser.debugger.detach({ tabId }).catch(() => undefined);
+      throw new Error('The debugger was let go.');
+    }
     this.attached.add(tabId);
   }
 
+  async detachTab(tabId: number): Promise<void> {
+    if (!this.attached.has(tabId)) return;
+    this.attached.delete(tabId);
+    this.mouse.delete(tabId);
+    await browser.debugger.detach({ tabId }).catch(() => undefined);
+  }
+
   async detachAll(): Promise<void> {
+    this.closed = true;
     browser.debugger.onDetach.removeListener(this.handleDetach);
     await Promise.all(
       [...this.attached].map((tabId) => browser.debugger.detach({ tabId }).catch(() => undefined)),

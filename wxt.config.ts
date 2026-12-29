@@ -12,6 +12,13 @@ import { thirdPartyLicenses } from './scripts/third-party-licenses';
 const enableCdpDriver = process.env.ENABLE_CDP_DRIVER !== 'false';
 
 /**
+ * The MCP server (docs/mcp-design.md) is not open to users yet: builds leave it
+ * out, with its settings, menu entry and approval page. ENABLE_MCP_BRIDGE=true
+ * builds it in, for development. What to do before opening it: docs/mcp-launch.md.
+ */
+const enableMcpBridge = process.env.ENABLE_MCP_BRIDGE === 'true';
+
+/**
  * Test-only: grant every host at install so Playwright never meets Chrome's
  * permission prompt, which it cannot click. Never set this for real builds.
  */
@@ -31,7 +38,7 @@ function extensionPagesCsp(dev: boolean): string {
     "script-src 'self'",
     // Mermaid and KaTeX style their output inline; stylesheets from elsewhere stay blocked.
     "style-src 'self' 'unsafe-inline'",
-    `connect-src 'self' https: http:${dev ? ' ws://localhost:*' : ''}`,
+    `connect-src 'self' https: http:${enableMcpBridge ? ' ws://127.0.0.1:*' : ''}${dev ? ' ws://localhost:*' : ''}`,
     "img-src 'self' data: blob:",
     "font-src 'self' data:",
     "media-src 'self' blob:",
@@ -86,6 +93,11 @@ export default defineConfig({
     ...(e2eGrantAllHosts ? { host_permissions: ['<all_urls>'] } : {}),
   }),
   hooks: {
+    'entrypoints:found': (_wxt, entrypoints) => {
+      if (enableMcpBridge) return;
+      const approval = entrypoints.findIndex((entry) => entry.name === 'mcp-approval');
+      if (approval >= 0) entrypoints.splice(approval, 1);
+    },
     // No global side panel, which would show on every tab: it opens per tab,
     // from the toolbar button (background.ts, §4.7).
     'build:manifestGenerated': (_wxt, manifest) => {
@@ -104,6 +116,7 @@ export default defineConfig({
     plugins: [tailwindcss()],
     define: {
       __ENABLE_CDP_DRIVER__: JSON.stringify(enableCdpDriver),
+      __ENABLE_MCP_BRIDGE__: JSON.stringify(enableMcpBridge),
       // Test builds never look for updates: tests must not depend on the network.
       __AUTO_UPDATE_CHECK__: JSON.stringify(!e2eGrantAllHosts),
       __IP_REGION_LOOKUP__: JSON.stringify(!e2eGrantAllHosts),

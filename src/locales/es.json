@@ -18,7 +18,8 @@
   "menu": {
     "askSelection": "Preguntar sobre «%s»",
     "summarize": "Resumir esta página",
-    "askRegion": "Preguntar por una parte de la página"
+    "askRegion": "Preguntar por una parte de la página",
+    "shareTabMcp": "Compartir / dejar de compartir esta pestaña con MCP"
   },
   "welcome": {
     "title": "Dos pasos para empezar",
@@ -261,7 +262,8 @@
       "agent": "Agente",
       "search": "Búsqueda",
       "voice": "Voz",
-      "skills": "Habilidades"
+      "skills": "Habilidades",
+      "mcp": "Servidor MCP"
     }
   },
   "connections": {
@@ -990,5 +992,119 @@
       }
     },
     "uses": "Usa: {{names}}"
+  },
+  "mcp": {
+    "title": "Servidor MCP",
+    "description": "Expón Chrome a agentes de IA externos (Antigravity / agy, Codex, Claude Code, Cursor) mediante un puente MCP local, manteniendo reglas de sitio, protección de páginas sensibles y aprobaciones humanas.",
+    "enableLabel": "Activar control MCP externo",
+    "enableHint": "Desactivado por defecto. Al activarlo, la extensión se conecta al puente local browser-helper-mcp en 127.0.0.1. Puedes desactivarlo en cualquier momento.",
+    "unavailable": "El puente MCP está deshabilitado en esta compilación.",
+    "status": {
+      "disabled": "Desactivado",
+      "connecting": "Esperando al puente local en 127.0.0.1:{{port}}",
+      "connected": "Conectado ({{count}} clientes activos)",
+      "authError": "Token de emparejamiento incorrecto"
+    },
+    "reconnect": "Reconectar",
+    "activeSessions": "Clientes externos conectados",
+    "injectionFlag": "Protección anti-inyección activa",
+    "sessionTabs_one": "{{count}} pestaña",
+    "sessionTabs_many": "{{count}} pestañas",
+    "sessionTabs_other": "{{count}} pestañas",
+    "disconnect": "Desconectar",
+    "portLabel": "Puerto del puente local",
+    "portHint": "Solo loopback (127.0.0.1). Por defecto: 19222.",
+    "tokenLabel": "Token de emparejamiento",
+    "tokenHint": "Solo se guarda en este equipo (modo 0600) y nunca se exporta en copias de seguridad ni configuraciones de clientes.",
+    "showToken": "Mostrar token",
+    "hideToken": "Ocultar token",
+    "copy": "Copiar",
+    "copied": "Copiado",
+    "rotateToken": "Regenerar token",
+    "tabScopeTitle": "Alcance de pestañas",
+    "tabScopes": {
+      "mcpOnly": "Solo grupo de pestañas MCP (Recomendado)",
+      "mcpOnlyHint": "Los agentes externos solo ven pestañas abiertas en su grupo MCP y las que compartas desde el menú contextual.",
+      "activeAndMcp": "Pestaña activa + pestañas MCP",
+      "activeAndMcpHint": "Los agentes externos también pueden ver y operar la pestaña activa de tu ventana.",
+      "allAllowed": "Todas las pestañas permitidas",
+      "allAllowedHint": "Los agentes externos pueden listar y usar cualquier pestaña no restringida ni bloqueada por tus reglas de sitio."
+    },
+    "modeLabel": "Modo de permisos MCP",
+    "modeHint": "Define qué puede hacer un agente externo antes de pedir confirmación. Las acciones de alto riesgo (L3) y páginas sensibles siempre piden confirmación.",
+    "modes": {
+      "followAgent": "Seguir el modo del asistente",
+      "query": "Solo consulta (lectura)",
+      "manual": "Aprobación manual (confirmar cambios)",
+      "auto": "Automático (confirmar alto riesgo y páginas sensibles)"
+    },
+    "approvalBehaviorLabel": "Cuando se requiere aprobación",
+    "approvalBehaviorHint": "Los agentes externos suelen ejecutarse sin el panel lateral abierto.",
+    "approvalBehaviors": {
+      "popup": "Mostrar ventana emergente en Chrome (Recomendado)",
+      "deny": "Rechazar automáticamente y devolver motivo"
+    },
+    "timeoutLabel": "Tiempo límite de aprobación (segundos)",
+    "timeoutHint": "Las solicitudes pendientes se rechazan al vencer (15–600 s).",
+    "siteRulesHint": "Las reglas de sitio y permisos de Chrome también se aplican a todas las llamadas MCP.",
+    "manageSiteRules": "Gestionar reglas de sitio",
+    "clients": {
+      "agy": "Antigravity (agy)",
+      "codex": "Codex",
+      "claude": "Claude Code",
+      "cursor": "Cursor",
+      "generic": "MCP genérico"
+    },
+    "connect": {
+      "title": "Conectar agentes externos",
+      "description": "Configura tu cliente una sola vez. Los archivos de configuración del agente no contienen el token.",
+      "withSkill": "Instalar también la Skill de uso (enseña buenas prácticas DOM, seguridad y entrega manual)",
+      "setupHint": "Ejecuta este comando en tu terminal y pega el token cuando se solicite. Se guarda en ~/.browser-helper-lite/mcp.json (modo 0600).",
+      "agentPromptTitle": "O deja que tu agente se configure solo",
+      "agentPromptHint": "Pega esta instrucción en Antigravity, Codex o Claude Code para que configure MCP y pruebe browser_list_tabs.",
+      "copyAgentPrompt": "Copiar instrucción",
+      "manualTitle": "Fragmentos de configuración manual (JSON / TOML / HTTP)",
+      "configPathLabel": "Archivo:",
+      "stdioLabel": "Stdio (Recomendado, sin token)",
+      "httpLabel": "Streamable HTTP",
+      "skillExportTitle": "Exportar Skill o paquete Plugin",
+      "skillExportHint": "Descarga el archivo Agent Skill (.zip) o un paquete Plugin sin token (plugin.json + mcp_config.json + SKILL.md).",
+      "downloadSkill": "Descargar Skill (.zip)",
+      "copySkillMd": "Copiar SKILL.md",
+      "downloadPlugin": "Descargar Plugin (.zip)"
+    },
+    "audit": {
+      "title": "Actividad MCP reciente",
+      "hint": "Guardado solo durante esta sesión del navegador (máximo 200 llamadas, sin respaldo).",
+      "clear": "Limpiar",
+      "empty": "Aún no hay llamadas MCP externas en esta sesión.",
+      "colTime": "Hora",
+      "colClient": "Cliente",
+      "colTool": "Herramienta",
+      "colSite": "Objetivo",
+      "colResult": "Resultado",
+      "outcomes": {
+        "done": "Hecho",
+        "rejected": "Bloqueado",
+        "error": "Error",
+        "timeout": "Expirado",
+        "cancelled": "Cancelado"
+      }
+    },
+    "overlay": {
+      "running": "MCP ({{client}}) está operando esta página"
+    },
+    "approval": {
+      "notificationTitle": "Solicitud MCP de {{client}}",
+      "title": "Aprobación MCP",
+      "fromClient": "Solicitado por {{client}}",
+      "loading": "Cargando…",
+      "resolved": "Esta solicitud ya fue resuelta o expiró.",
+      "close": "Cerrar",
+      "actionLabel": "Acción",
+      "allowSession": "Permitir en esta sesión",
+      "permissionHint": "{{client}} solicita acceso a {{origin}} a través de Browser Helper Lite.",
+      "focusTab": "Ir a la pestaña"
+    }
   }
 }

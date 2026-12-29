@@ -1,7 +1,8 @@
 import { browser } from 'wxt/browser';
 import { DEFAULT_SOCIAL_SETTINGS } from '../agent/social';
 import { DEFAULT_SKILL_SETTINGS } from '../skills/skills';
-import type { AgentSettings, Connection, SearchProviderId, SearchSettings, Settings, VoiceSettings } from '../shared/types';
+import { ENABLE_MCP_BRIDGE } from '../shared/build-flags';
+import type { AgentSettings, Connection, McpSettings, SearchProviderId, SearchSettings, Settings, VoiceSettings } from '../shared/types';
 
 const SETTINGS_KEY = 'settings:v1';
 /**
@@ -11,6 +12,12 @@ const SETTINGS_KEY = 'settings:v1';
  * inject into web pages cannot read it.
  */
 const SECRETS_KEY = 'secrets:v1';
+/**
+ * Dedicated storage key for the local MCP pairing token, isolated from
+ * LLM connection API keys (`secrets:v1`) so a crafted backup with a colliding
+ * `connection.id` can never overwrite or exfiltrate it.
+ */
+const MCP_TOKEN_KEY = 'mcpToken:v1';
 
 type Secrets = Record<string, string>;
 
@@ -54,6 +61,23 @@ export const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
   conversation: false,
 };
 
+export const DEFAULT_MCP_PORT = 19222;
+export const MIN_MCP_PORT = 1024;
+export const MAX_MCP_PORT = 65535;
+export const DEFAULT_MCP_APPROVAL_TIMEOUT = 120;
+export const MIN_MCP_APPROVAL_TIMEOUT = 15;
+export const MAX_MCP_APPROVAL_TIMEOUT = 600;
+export const MCP_TOKEN_SECRET_ID = 'mcp:token';
+
+export const DEFAULT_MCP_SETTINGS: McpSettings = {
+  enabled: false,
+  port: DEFAULT_MCP_PORT,
+  tabScope: 'mcpOnly',
+  mode: 'followAgent',
+  approvalBehavior: 'popup',
+  approvalTimeoutSeconds: DEFAULT_MCP_APPROVAL_TIMEOUT,
+};
+
 export function defaultSettings(): Settings {
   return {
     schemaVersion: SCHEMA_VERSION,
@@ -68,6 +92,7 @@ export function defaultSettings(): Settings {
     commands: [],
     skills: DEFAULT_SKILL_SETTINGS,
     social: DEFAULT_SOCIAL_SETTINGS,
+    mcp: DEFAULT_MCP_SETTINGS,
     checkUpdates: true,
     updatedAt: 0,
   };
@@ -109,19 +134,40 @@ export function withDefaults(stored: StoredSettings | undefined): Settings {
     voice: { ...defaults.voice, ...stored?.voice },
     skills: { ...defaults.skills, ...stored?.skills },
     social: { ...defaults.social, ...stored?.social },
+    mcp: {
+      ...defaults.mcp,
+      ...stored?.mcp,
+      // Turned on earlier, in a build that had it.
+      enabled: ENABLE_MCP_BRIDGE && (stored?.mcp?.enabled ?? defaults.mcp.enabled),
+      port: clampMcpPort(stored?.mcp?.port),
+      approvalTimeoutSeconds: clampMcpTimeout(stored?.mcp?.approvalTimeoutSeconds),
+    },
   };
+}
+
+function clampMcpPort(value: number | undefined): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return DEFAULT_MCP_PORT;
+  const rounded = Math.round(value);
+  return rounded >= MIN_MCP_PORT && rounded <= MAX_MCP_PORT ? rounded : DEFAULT_MCP_PORT;
+}
+
+function clampMcpTimeout(value: number | undefined): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return DEFAULT_MCP_APPROVAL_TIMEOUT;
+  return Math.min(Math.max(Math.round(value), MIN_MCP_APPROVAL_TIMEOUT), MAX_MCP_APPROVAL_TIMEOUT);
 }
 
 /** Module-level queues serialize read-modify-write updates so concurrent calls never overwrite each other. */
 let settingsQueue: Promise<unknown> = Promise.resolve();
 let secretsQueue: Promise<unknown> = Promise.resolve();
+let mcpTokenQueue: Promise<unknown> = Promise.resolve();
 
-function enqueue<T>(kind: 'settings' | 'secrets', work: () => Promise<T>): Promise<T> {
-  const prev = kind === 'settings' ? settingsQueue : secretsQueue;
+function enqueue<T>(kind: 'settings' | 'secrets' | 'mcpToken', work: () => Promise<T>): Promise<T> {
+  const prev = kind === 'settings' ? settingsQueue : kind === 'secrets' ? secretsQueue : mcpTokenQueue;
   const next = prev.then(work, work);
   const settled = next.catch(() => undefined);
   if (kind === 'settings') settingsQueue = settled;
-  else secretsQueue = settled;
+  else if (kind === 'secrets') secretsQueue = settled;
+  else mcpTokenQueue = settled;
   return next;
 }
 
@@ -190,6 +236,36 @@ export function getSearchKey(provider: SearchProviderId): Promise<string | undef
 
 export function saveSearchKey(provider: SearchProviderId, key: string): Promise<void> {
   return writeApiKey(searchKeyId(provider), key.trim() || undefined);
+}
+
+function generateMcpToken(): string {
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  return [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+export async function getMcpToken(): Promise<string | undefined> {
+  const value = (await browser.storage.local.get(MCP_TOKEN_KEY))[MCP_TOKEN_KEY];
+  return typeof value === 'string' && value.length >= 32 ? value : undefined;
+}
+
+/** Atomically returns the existing pairing token or generates and stores a fresh 256-bit token. */
+export function ensureMcpToken(): Promise<string> {
+  return enqueue('mcpToken', async () => {
+    const existing = await getMcpToken();
+    if (existing) return existing;
+    const token = generateMcpToken();
+    await browser.storage.local.set({ [MCP_TOKEN_KEY]: token });
+    return token;
+  });
+}
+
+export function rotateMcpToken(): Promise<string> {
+  return enqueue('mcpToken', async () => {
+    const token = generateMcpToken();
+    await browser.storage.local.set({ [MCP_TOKEN_KEY]: token });
+    return token;
+  });
 }
 
 /** Stars or unstars a model of a connection. */
