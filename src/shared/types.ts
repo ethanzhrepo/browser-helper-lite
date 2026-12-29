@@ -149,6 +149,25 @@ export interface SavedCommand {
   createdAt: number;
 }
 
+export type McpTabScope = 'mcpOnly' | 'activeAndMcp' | 'allAllowed';
+export type McpModeSetting = 'followAgent' | AgentMode;
+export type McpApprovalBehavior = 'popup' | 'deny';
+
+export interface McpSettings {
+  /** Master switch; off by default so no local bridge connection is opened unless opted in. */
+  enabled: boolean;
+  /** Loopback port for the local MCP bridge (127.0.0.1). */
+  port: number;
+  /** Which tabs external MCP clients may list and interact with. */
+  tabScope: McpTabScope;
+  /** Permission mode applied to external MCP calls (or follow the built-in agent mode). */
+  mode: McpModeSetting;
+  /** What to do when an action requires interactive approval: show Chrome popup or auto-deny. */
+  approvalBehavior: McpApprovalBehavior;
+  /** Seconds to wait for an interactive approval or permission before timing out. */
+  approvalTimeoutSeconds: number;
+}
+
 export interface Settings {
   /** 2 since the step limit's default went from 30 to 100 (see withDefaults). */
   schemaVersion: number;
@@ -167,6 +186,8 @@ export interface Settings {
   skills: SkillSettings;
   /** Which sites count as forums and social media, and how many of their pages a request looks at (see social.ts). */
   social: SocialSettings;
+  /** External MCP server bridge settings (default off). */
+  mcp: McpSettings;
   /** Ask GitHub once a day whether a newer release exists (an unpacked extension is not updated by Chrome). */
   checkUpdates: boolean;
   updatedAt: number;

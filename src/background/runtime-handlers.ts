@@ -24,6 +24,7 @@ import { ENABLE_CDP_DRIVER } from '../shared/build-flags';
 import { clearConversations, db } from '../storage/db';
 import { getApiKey, loadSettings } from '../storage/settings';
 import { stopAllTasks } from './agent-service';
+import { stopMcpService } from './mcp-service';
 import { isExtensionPage } from './trust';
 import { clearWatches } from './watch-service';
 
@@ -74,6 +75,7 @@ async function clearData(request: DataClearRequest): Promise<DataClearResult> {
     await stopAllTasks();
     await clearConversations();
     if (request.scope === 'everything') {
+      await stopMcpService();
       await clearWatches();
       await db.skills.clear();
       await browser.storage.local.clear();

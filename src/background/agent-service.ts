@@ -18,6 +18,8 @@ import type { Locale, Settings } from '../shared/types';
 import { appendMessage, db, getMessages, getTasks, markInterruptedTasks, newId, purgeDeleted, saveTask } from '../storage/db';
 import { loadSettings, updateSettings, watchSettings } from '../storage/settings';
 import { conversationForTab, linkTab, unlinkTab } from '../storage/tab-conversations';
+import { releaseMcpLeasesForTab } from './mcp-service';
+import { registerTabLeaseCleanup, tabLeases } from './tab-leases';
 import { isExtensionPage } from './trust';
 import { createWatch } from './watch-service';
 
@@ -176,10 +178,24 @@ async function startTask(message: Extract<AgentClientMessage, { type: 'start' }>
   // The tab the request was made in shows this conversation from now on.
   await linkTab(tabId, task.conversationId);
   if (stoppingAll) return;
+  const leaseOwnerId = `agent:${task.id}`;
+  const leaseLabel = t('agent.groupTitle');
+  // User-initiated built-in side panel turns preempt any external MCP lease on the same tab (M7).
+  const initialLease = tabLeases.tryAcquire(tabId, leaseOwnerId, leaseLabel);
+  if (!initialLease.ok && initialLease.holder.ownerId.startsWith('mcp:')) {
+    await releaseMcpLeasesForTab(tabId);
+    tabLeases.tryAcquire(tabId, leaseOwnerId, leaseLabel);
+  }
   const runner = new AgentRunner(task, settings, locale, history, {
     t,
-    onTabOpened: (openedTabId) => linkTab(openedTabId, task.conversationId),
-    onTabSkipped: (skippedTabId) => unlinkTab(skippedTabId),
+    onTabOpened: async (openedTabId) => {
+      tabLeases.tryAcquire(openedTabId, leaseOwnerId, leaseLabel);
+      await linkTab(openedTabId, task.conversationId);
+    },
+    onTabSkipped: async (skippedTabId) => {
+      tabLeases.release(skippedTabId, leaseOwnerId);
+      await unlinkTab(skippedTabId);
+    },
     hasPanel,
     update: (next) => {
       broadcast(next);
@@ -225,6 +241,7 @@ async function startTask(message: Extract<AgentClientMessage, { type: 'start' }>
   } finally {
     runner.finishRemarks();
     runners.delete(task.id);
+    tabLeases.releaseAll(leaseOwnerId);
     updateKeepalive();
   }
   if (followUp) {
@@ -377,6 +394,7 @@ export async function stopAllTasks(): Promise<void> {
 export function registerAgentService(): void {
   // Zod's JIT uses eval, which MV3 forbids; skip the attempt (and its CSP report).
   z.config({ jitless: true });
+  registerTabLeaseCleanup();
   void markInterruptedTasks();
   // Conversations deleted in a panel that closed before it erased them.
   void purgeDeleted();

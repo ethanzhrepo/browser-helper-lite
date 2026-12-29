@@ -1,4 +1,5 @@
 import { registerAgentService } from '../src/background/agent-service';
+import { registerMcpService } from '../src/background/mcp-service';
 import { registerContextMenus } from '../src/background/menus';
 import { registerRuntimeHandlers } from '../src/background/runtime-handlers';
 import { registerWatchService } from '../src/background/watch-service';
@@ -24,6 +25,7 @@ export default defineBackground(() => {
   void moveLegacySkills().catch((error) => console.error('Could not move the installed skills', error));
   registerRuntimeHandlers();
   registerAgentService();
+  registerMcpService();
   registerContextMenus();
   registerWatchService();
   // Chrome never updates an unpacked extension, so look for a new release ourselves (at most daily).
