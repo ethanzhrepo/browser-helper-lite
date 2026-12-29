@@ -179,6 +179,7 @@ async function startTask(message: Extract<AgentClientMessage, { type: 'start' }>
   const runner = new AgentRunner(task, settings, locale, history, {
     t,
     onTabOpened: (openedTabId) => linkTab(openedTabId, task.conversationId),
+    onTabSkipped: (skippedTabId) => unlinkTab(skippedTabId),
     hasPanel,
     update: (next) => {
       broadcast(next);

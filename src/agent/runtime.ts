@@ -50,6 +50,8 @@ export interface RunnerDeps {
   update(task: AgentTask): void;
   /** The agent opened a tab; it shows the same conversation. */
   onTabOpened(tabId: number): Promise<void>;
+  /** A tab a page opened, already passed to onTabOpened, that the agent stays out of: it shows no conversation after all. */
+  onTabSkipped(tabId: number): Promise<void>;
   /** Whether the side panel is open on a tab (§4.7). */
   hasPanel(tabId: number): boolean;
   /** The task started waiting for the user. */
@@ -211,6 +213,8 @@ export class AgentRunner {
   private region: UserRegion | undefined;
   /** A click held back because it repeated the one before on a button that adds or sends something (see elementAction). */
   private heldRepeat: string | undefined;
+  /** Where a tab went that the last click opened and the agent stays out of (see newTabNote). */
+  private skippedTab: string | undefined;
   /** How often this turn has come to each page, to notice going back and forth. */
   private readonly visits = new Map<string, number>();
   /** Web searches made in this turn. */
@@ -249,6 +253,10 @@ export class AgentRunner {
     this.ctl = new AgentBrowser(task.startTabId, {
       groupTitle: deps.t('agent.groupTitle'),
       onTabOpened: (tabId) => deps.onTabOpened(tabId),
+      onTabSkipped: (tabId, url) => {
+        this.skippedTab = url;
+        void deps.onTabSkipped(tabId).catch(() => undefined);
+      },
       hasPanel: (tabId) => deps.hasPanel(tabId),
       panelLabel: deps.t('agent.overlay.openPanel'),
       pageProblem: (url) => this.pageProblem(url),
@@ -915,9 +923,14 @@ export class AgentRunner {
       return false;
     }
     // Data in an address, and programs to download, are approved one address at a time.
-    if (choice === 'allowTask' && reason !== 'exfiltration' && risk < 3) this.allowedThisTask.add(allowKey);
-    this.trustedSites?.add(siteOf(host));
-    this.knownSites.add(siteOf(host));
+    const forTask = choice === 'allowTask' && reason !== 'exfiltration' && risk < 3;
+    if (forTask) {
+      this.allowedThisTask.add(allowKey);
+      // "Allow once" is for this address only: after an injection attempt, the site's next one asks again.
+      this.trustedSites?.add(siteOf(host));
+    }
+    // What was asked about a new site is whether to go there at all: it has come up in the task now.
+    if (forTask || reason === 'newSite') this.knownSites.add(siteOf(host));
     action.status = 'running';
     this.update();
     return true;
@@ -1609,15 +1622,26 @@ export class AgentRunner {
           action.result = `Selected "${unwrap(await this.ctl.page('selectOption', { index, option: String(action.args.option ?? '') }))}".`;
           break;
       }
+      const opened = this.newTabNote(newTab);
       await this.ctl.waitForSettle();
-      if (newTab !== undefined) {
-        action.result = `A new tab opened (tab ${newTab}); you are on it now.`;
+      if (opened) {
+        action.result = opened;
         return 'pageChanged';
       }
       action.result ??= 'ok';
       const after = (await this.ctl.currentTab()).url;
       return after !== before || action.tool === 'click' || action.args.submit === true ? 'pageChanged' : 'continue';
     }, recheck);
+  }
+
+  /** What the model is told about a tab its input opened: that it is there now, or why it is not. */
+  private newTabNote(newTab: number | undefined): string | undefined {
+    const skipped = this.skippedTab;
+    this.skippedTab = undefined;
+    if (newTab !== undefined) return `A new tab opened (tab ${newTab}); you are on it now.`;
+    if (!skipped) return undefined;
+    const where = isRestrictedUrl(skipped) ? 'on a page that Chrome keeps extensions out of' : `on ${hostOf(skipped)}, which the user blocked for the assistant`;
+    return `This opened a new tab ${where}. You are still on the tab you were on. Doing it again opens the same page: do not repeat it. Find another way, or tell the user.`;
   }
 
   /** A click on a point of the latest screenshot, for what the page view has no number for. */
@@ -1651,8 +1675,9 @@ export class AgentRunner {
         const newTab = await this.ctl.clickAt(x, y, async () => {
           if (!sameTarget(target, await describe())) throw new ActionError('What is at that point changed. Look at the page again.');
         });
+        const opened = this.newTabNote(newTab);
         await this.ctl.waitForSettle();
-        action.result = newTab !== undefined ? `A new tab opened (tab ${newTab}); you are on it now.` : 'ok';
+        action.result = opened ?? 'ok';
         return 'pageChanged';
       },
       describe,
@@ -1746,7 +1771,7 @@ export class AgentRunner {
       }
       // High-risk and sensitive-page steps are approved one at a time (§8.1).
       if (choice === 'allowTask' && guard.allowKey) this.allowedThisTask.add(guard.allowKey);
-      if (kind === 'browse' && target?.href) this.trustedSites?.add(siteOf(hostOf(target.href)));
+      if (choice === 'allowTask' && kind === 'browse' && target?.href) this.trustedSites?.add(siteOf(hostOf(target.href)));
       if (choice === 'allowSite' && guard.canAllowSite) {
         await this.deps.saveSitePolicy(host, 'auto');
         this.settings = { ...this.settings, sitePolicies: { ...this.settings.sitePolicies, [host]: 'auto' } };

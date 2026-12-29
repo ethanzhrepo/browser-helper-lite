@@ -93,7 +93,7 @@ export class AgentBrowser {
       /** A tab the agent opened (or a page opened for it); it belongs to the same conversation. */
       onTabOpened?: (tabId: number) => Promise<void>;
       /** A tab a page opened that the agent does not follow after all (see isBlocked). */
-      onTabSkipped?: (tabId: number) => void;
+      onTabSkipped?: (tabId: number, url: string) => void;
       /** Whether the agent must stay out of this address whatever the user grants: a browser page, or a site they blocked. */
       isBlocked?: (url: string) => boolean;
       /** Throws when the agent was stopped; checked right before input reaches a page. */
@@ -481,7 +481,9 @@ export class AgentBrowser {
       // later (sign-in and payment pages often do), so that one is followed; every step checks the address again.
       const url = tab?.pendingUrl || tab?.url || '';
       if (url && !url.startsWith('about:blank') && this.options.isBlocked?.(url)) {
-        this.options.onTabSkipped?.(newTab);
+        // Chrome puts a tab opened from a grouped one into the same group; this one is not part of the work.
+        if (tab?.groupId !== undefined && tab.groupId === this.groupId) await browser.tabs.ungroup(newTab).catch(() => undefined);
+        this.options.onTabSkipped?.(newTab, url);
         return undefined;
       }
       await this.adopt(newTab);
