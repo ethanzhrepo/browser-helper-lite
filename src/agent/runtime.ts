@@ -31,8 +31,11 @@ import { saveShot } from '../storage/db';
 import { clampDelay, clampSeconds, WATCH_DAYS, type Watch } from '../watch/watch';
 import { cropPreview, thumbnail } from './screenshot';
 import { isSensitivePage } from './sensitive';
+import { clip, hostOf, normalizeUrl, sameTarget, withoutHash } from './session-guards';
 import { SCREENSHOT_WHY, screenshotReason } from './vision';
 import { ELEMENT_TOOLS, READING_TOOLS, toolsFor, VIEW_AFTER } from './tools';
+
+export { sameTarget };
 
 /** Tools that go through the risk check and may need approval. */
 const GUARDED_TOOLS = new Set([...ELEMENT_TOOLS, 'press', 'click_at']);
@@ -143,47 +146,6 @@ const SEARCH_LABELS: Record<SearchProviderId, string> = {
   native: 'built-in',
 };
 
-function clip(text: string, limit: number): string {
-  return text.length > limit ? `${text.slice(0, limit)}…` : text;
-}
-
-function hostOf(url: string): string {
-  try {
-    return new URL(url).hostname.toLowerCase().replace(/\.+$/, '');
-  } catch {
-    return '';
-  }
-}
-
-function withoutHash(url: string): string {
-  const at = url.indexOf('#');
-  return at < 0 ? url : url.slice(0, at);
-}
-
-/** The same element as far as the user and the risk check can tell. */
-export function sameTarget(a: TargetInfo | undefined, b: TargetInfo | undefined): boolean {
-  if (!a || !b) return a === b;
-  return (
-    a.label === b.label &&
-    a.tag === b.tag &&
-    // A field's value is the user's to change; a button's text is what was approved.
-    (a.editable || a.text === b.text) &&
-    a.href === b.href &&
-    a.formSubmitText === b.formSubmitText &&
-    a.formMethod === b.formMethod &&
-    a.isSubmit === b.isSubmit &&
-    a.editable === b.editable &&
-    a.frameOrigin === b.frameOrigin &&
-    a.download === b.download &&
-    JSON.stringify(a.options) === JSON.stringify(b.options)
-  );
-}
-
-function normalizeUrl(raw: string): string {
-  const url = raw.trim();
-  return /^[a-z][a-z0-9+.-]*:/i.test(url) ? url : `https://${url}`;
-}
-
 /** Some OpenAI-compatible services and small local models reject tool definitions. */
 export function rejectsTools(error: unknown): boolean {
   const cause = RetryError.isInstance(error) ? error.lastError : error;
@@ -290,6 +252,7 @@ export class AgentRunner {
       hasPanel: (tabId) => deps.hasPanel(tabId),
       panelLabel: deps.t('agent.overlay.openPanel'),
       pageProblem: (url) => this.pageProblem(url),
+      isBlocked: (url) => isRestrictedUrl(url) || policyFor(hostOf(url), this.settings.sitePolicies) === 'blocked',
       onDebuggerDetached: (reason) => {
         if (this.task.driver) this.task.driver = 'dom';
         // The user closed Chrome's debugging bar: pause so they can decide.

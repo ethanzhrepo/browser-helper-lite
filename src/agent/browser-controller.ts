@@ -92,6 +92,12 @@ export class AgentBrowser {
       onDebuggerDetached: (reason: string) => void;
       /** A tab the agent opened (or a page opened for it); it belongs to the same conversation. */
       onTabOpened?: (tabId: number) => Promise<void>;
+      /** A tab a page opened that the agent does not follow after all (see isBlocked). */
+      onTabSkipped?: (tabId: number) => void;
+      /** Whether the agent must stay out of this address whatever the user grants: a browser page, or a site they blocked. */
+      isBlocked?: (url: string) => boolean;
+      /** Throws when the agent was stopped; checked right before input reaches a page. */
+      checkpoint?: () => void;
       /** Whether the side panel is open on a tab; where it is not, the overlay offers to open it. */
       hasPanel?: (tabId: number) => boolean;
       panelLabel?: string;
@@ -103,7 +109,7 @@ export class AgentBrowser {
     },
   ) {
     this.currentTabId = startTabId;
-    this.tabs.add(startTabId);
+    if (startTabId >= 0) this.tabs.add(startTabId);
   }
 
   /** The input driver, once the turn has operated a page. */
@@ -117,7 +123,15 @@ export class AgentBrowser {
    * turns that only read never show Chrome's debugging bar.
    */
   init(useCdp: boolean): void {
-    if (!useCdp || !browser.debugger) return;
+    if (!useCdp || !browser.debugger) {
+      if (this.cdp) {
+        const cdp = this.cdp;
+        this.cdp = undefined;
+        void cdp.detachAll();
+      }
+      return;
+    }
+    if (this.cdp) return;
     this.cdp = new CdpDriver((_tabId, reason) => {
       // Closing one tab only detaches that target; keep CDP alive for any other tabs.
       if (reason === 'target_closed') return;
@@ -126,6 +140,16 @@ export class AgentBrowser {
       void cdp?.detachAll();
       this.options.onDebuggerDetached(reason);
     });
+  }
+
+  /** Takes a tab away from the agent: hides its overlay and detaches CDP from it. */
+  async evictTab(tabId: number): Promise<void> {
+    this.tabs.delete(tabId);
+    await this.hideOverlay(tabId);
+    await this.cdp?.detachTab(tabId);
+    if (this.currentTabId === tabId) {
+      this.currentTabId = [...this.openedTabs].find((id) => id !== tabId && this.tabs.has(id)) ?? -1;
+    }
   }
 
   private dropCdp(error: unknown) {
@@ -148,16 +172,28 @@ export class AgentBrowser {
   }
 
   /** Runs input through CDP when available; if CDP fails, falls back to DOM events for good. */
-  private async input(viaCdp: (cdp: CdpDriver) => Promise<void>, viaDom: () => Promise<void>): Promise<void> {
-    await this.assertAllowed(this.currentTabId);
+  private async input(
+    tabId: number,
+    viaCdp: (cdp: CdpDriver) => Promise<void>,
+    viaDom: () => Promise<void>,
+  ): Promise<void> {
+    await this.assertAllowed(tabId);
+    this.options.checkpoint?.();
     this.usedInput = true;
     const cdp = this.cdp;
     if (cdp) {
       try {
-        await this.asAgent(() => viaCdp(cdp));
+        await this.asAgent(tabId, () => viaCdp(cdp));
         return;
       } catch (error) {
         if (error instanceof ActionError) throw error;
+        // Stopping lets go of the debugger, which fails the input under way: that is no reason to send it as DOM events.
+        try {
+          this.options.checkpoint?.();
+        } catch (stopped) {
+          await cdp.detachTab(tabId);
+          throw stopped;
+        }
         this.dropCdp(error);
       }
     }
@@ -165,7 +201,9 @@ export class AgentBrowser {
   }
 
   async dispose(): Promise<void> {
-    await this.setOverlay({ mode: 'hidden', message: '', stopLabel: '' });
+    if (this.currentTabId >= 0) {
+      await this.setOverlay({ mode: 'hidden', message: '', stopLabel: '' });
+    }
     await this.cdp?.detachAll();
     this.cdp = undefined;
   }
@@ -217,6 +255,7 @@ export class AgentBrowser {
   }
 
   private async showOverlay(): Promise<void> {
+    if (this.currentTabId < 0) return;
     if (this.overlay.mode === 'hidden') return this.hideOverlay(this.currentTabId);
     const { hasPanel, panelLabel } = this.options;
     const offerPanel = hasPanel && !hasPanel(this.currentTabId);
@@ -224,6 +263,7 @@ export class AgentBrowser {
   }
 
   private async hideOverlay(tabId: number): Promise<void> {
+    if (tabId < 0) return;
     await this.callUnchecked(tabId, 'setOverlay', { mode: 'hidden', message: '', stopLabel: '' }).catch(() => undefined);
   }
 
@@ -299,7 +339,14 @@ export class AgentBrowser {
 
   /** Called when the turn first operates a page: groups the tab it works in. */
   async engage(): Promise<void> {
+    if (this.currentTabId < 0) return;
     await this.joinGroup(this.currentTabId, { respectUserGroups: true });
+  }
+
+  /** Attaches an existing browser tab without marking it as opened by this session. */
+  async adoptExisting(tabId: number, { group = false }: { group?: boolean } = {}): Promise<void> {
+    this.tabs.add(tabId);
+    if (group) await this.joinGroup(tabId, { respectUserGroups: true });
   }
 
   /** Group color shows the turn's state: green working, yellow needs you, grey finished. */
@@ -350,34 +397,38 @@ export class AgentBrowser {
    * `scratch` tab (e.g. for a search) is closed again soon and not grouped.
    * `show` brings it to the front, when the user is following.
    */
-  async openTab(url: string, { show = true, scratch = false } = {}): Promise<number> {
-    const opener = await browser.tabs.get(this.currentTabId).catch(() => undefined);
-    const activate = show && (await this.followed());
+  async openTab(url: string, { show = true, scratch = false, forceActive = false } = {}): Promise<number> {
+    const opener = this.currentTabId >= 0 ? await browser.tabs.get(this.currentTabId).catch(() => undefined) : undefined;
+    const activate = forceActive || (show && (await this.followed()));
     // Opened in the background and linked to the conversation first, so the side
     // panel keeps showing this conversation when the tab comes to the front.
     const tab = await browser.tabs.create({
       url,
       active: false,
       // Next to the tab it works in: not in whatever window the user is using now.
-      windowId: opener?.windowId,
-      openerTabId: opener?.id,
-      index: opener ? opener.index + 1 : undefined,
+      ...(opener ? { windowId: opener.windowId, openerTabId: opener.id, index: opener.index + 1 } : {}),
     });
     await this.options.onTabOpened?.(tab.id!).catch(() => undefined);
     if (scratch) this.tabs.add(tab.id!);
     else await this.adopt(tab.id!);
+    if (this.currentTabId < 0) this.currentTabId = tab.id!;
     if (activate) await browser.tabs.update(tab.id!, { active: true }).catch(() => undefined);
     return tab.id!;
   }
 
   async closeTab(tabId: number): Promise<void> {
     if (!this.tabs.has(tabId)) throw new ActionError(`Tab ${tabId} is not one of your tabs.`);
-    if (tabId === this.startTabId) throw new ActionError('The tab the task started in cannot be closed.');
+    if (this.startTabId >= 0 && tabId === this.startTabId) throw new ActionError('The tab the task started in cannot be closed.');
     // Asked before it is gone: closing the tab in front puts another one there.
     const followed = this.currentTabId === tabId && (await this.followed());
     await browser.tabs.remove(tabId).catch(() => undefined);
     this.tabs.delete(tabId);
-    if (this.currentTabId === tabId) await this.switchTo(this.startTabId, followed);
+    this.openedTabs.delete(tabId);
+    if (this.currentTabId === tabId) {
+      const fallback = this.startTabId >= 0 && this.tabs.has(this.startTabId) ? this.startTabId : [...this.tabs][0];
+      if (fallback !== undefined) await this.switchTo(fallback, followed);
+      else this.currentTabId = -1;
+    }
   }
 
   async navigate(url: string): Promise<void> {
@@ -408,11 +459,12 @@ export class AgentBrowser {
    * Runs an input action and follows a tab it opens (links with
    * target=_blank). Returns the new tab's id, if any.
    */
-  private async followNewTabs(action: () => Promise<void>): Promise<number | undefined> {
+  private async followNewTabs(openerTabId: number, action: () => Promise<void>): Promise<number | undefined> {
     const created: number[] = [];
     const onCreated = (tab: Browser.tabs.Tab) => {
-      if (tab.id === undefined || tab.openerTabId !== this.currentTabId) return;
+      if (tab.id === undefined || tab.openerTabId !== openerTabId) return;
       created.push(tab.id);
+      // At once: the tab is already in front, and the side panel only waits a moment for its conversation.
       void this.options.onTabOpened?.(tab.id).catch(() => undefined);
     };
     browser.tabs.onCreated.addListener(onCreated);
@@ -424,6 +476,14 @@ export class AgentBrowser {
     }
     const newTab = created.at(-1);
     if (newTab !== undefined) {
+      const tab = await browser.tabs.get(newTab).catch(() => undefined);
+      // `url` is empty until the page answers. A tab can also start as about:blank and get its address from a script
+      // later (sign-in and payment pages often do), so that one is followed; every step checks the address again.
+      const url = tab?.pendingUrl || tab?.url || '';
+      if (url && !url.startsWith('about:blank') && this.options.isBlocked?.(url)) {
+        this.options.onTabSkipped?.(newTab);
+        return undefined;
+      }
       await this.adopt(newTab);
       await this.switchTo(newTab);
     }
@@ -431,12 +491,12 @@ export class AgentBrowser {
   }
 
   /** Trusted CDP input would look like user input to the page script; flag it as ours. */
-  private async asAgent(action: () => Promise<void>): Promise<void> {
-    await this.quiet('setActing', true);
+  private async asAgent(tabId: number, action: () => Promise<void>): Promise<void> {
+    await this.call(tabId, 'setActing', true).catch(() => undefined);
     try {
       await action();
     } finally {
-      await this.quiet('setActing', false);
+      await this.call(tabId, 'setActing', false).catch(() => undefined);
     }
   }
 
@@ -461,13 +521,13 @@ export class AgentBrowser {
     return raw ? { raw, pixelRatio } : undefined;
   }
 
-  private async pointAt(index: number, click: boolean): Promise<TargetPoint> {
-    const point = unwrap(await this.page('locate', index));
+  private async pointAt(tabId: number, index: number, click: boolean): Promise<TargetPoint> {
+    const point = unwrap(await this.call(tabId, 'locate', index));
     if (point.occludedBy) {
       throw new ActionError(`Element [${index}] is covered by ${point.occludedBy}. Close or move past the covering element first.`);
     }
     this.notePoint(point.x, point.y);
-    await this.quiet('moveCursor', { x: point.x, y: point.y, click });
+    await this.call(tabId, 'moveCursor', { x: point.x, y: point.y, click }).catch(() => undefined);
     await sleep(380);
     return point;
   }
@@ -475,51 +535,56 @@ export class AgentBrowser {
   // ---- Actions ----
 
   async click(index: number): Promise<number | undefined> {
-    const point = await this.pointAt(index, true);
     const tabId = this.currentTabId;
+    const point = await this.pointAt(tabId, index, true);
     // Right before the button goes down, the target must still be under the pointer: a page could
     // slide something else there while the pointer moves.
     const recheck = async () => {
-      const now = unwrap(await this.page('locate', index));
+      const now = unwrap(await this.call(tabId, 'locate', index));
       if (now.occludedBy) throw new ActionError(`Element [${index}] is covered by ${now.occludedBy}. Look at the page again.`);
       if (Math.abs(now.x - point.x) > 4 || Math.abs(now.y - point.y) > 4) throw new ActionError(`Element [${index}] moved. Look at the page again.`);
+      this.options.checkpoint?.();
     };
-    return this.followNewTabs(() =>
+    return this.followNewTabs(tabId, () =>
       this.input(
+        tabId,
         (cdp) => cdp.click(tabId, point.x, point.y, recheck),
-        async () => void unwrap(await this.page('domClick', index)),
+        async () => void unwrap(await this.call(tabId, 'domClick', index)),
       ),
     );
   }
 
   async hover(index: number): Promise<void> {
-    const point = await this.pointAt(index, false);
     const tabId = this.currentTabId;
+    const point = await this.pointAt(tabId, index, false);
     await this.input(
+      tabId,
       (cdp) => cdp.moveTo(tabId, point.x, point.y),
-      async () => void unwrap(await this.page('domHover', index)),
+      async () => void unwrap(await this.call(tabId, 'domHover', index)),
     );
   }
 
   async type(index: number, text: string, { clear, submit }: { clear: boolean; submit: boolean }): Promise<number | undefined> {
     const tabId = this.currentTabId;
     await this.input(
+      tabId,
       async (cdp) => {
-        unwrap(await this.page('focus', index));
-        if (clear) unwrap(await this.page('selectText', index));
+        unwrap(await this.call(tabId, 'focus', index));
+        if (clear) unwrap(await this.call(tabId, 'selectText', index));
+        this.options.checkpoint?.();
         await cdp.insertText(tabId, text);
       },
-      async () => void unwrap(await this.page('domType', { index, text, clear })),
+      async () => void unwrap(await this.call(tabId, 'domType', { index, text, clear })),
     );
     if (!submit) return undefined;
-    return this.followNewTabs(() => this.press('Enter'));
+    return this.followNewTabs(tabId, () => this.press('Enter', tabId));
   }
 
-  async press(keys: string): Promise<void> {
-    const tabId = this.currentTabId;
+  async press(keys: string, tabId = this.currentTabId): Promise<void> {
     await this.input(
+      tabId,
       (cdp) => cdp.press(tabId, keys),
-      async () => void unwrap(await this.page('domPress', keys)),
+      async () => void unwrap(await this.call(tabId, 'domPress', keys)),
     );
   }
 
@@ -529,16 +594,22 @@ export class AgentBrowser {
    * throw to cancel.
    */
   async clickAt(x: number, y: number, recheck: () => Promise<void>): Promise<number | undefined> {
-    this.notePoint(x, y);
-    await this.quiet('moveCursor', { x, y, click: true });
-    await sleep(380);
     const tabId = this.currentTabId;
-    return this.followNewTabs(() =>
+    this.notePoint(x, y);
+    await this.call(tabId, 'moveCursor', { x, y, click: true }).catch(() => undefined);
+    await sleep(380);
+    return this.followNewTabs(tabId, () =>
       this.input(
-        (cdp) => cdp.click(tabId, x, y, recheck),
+        tabId,
+        (cdp) =>
+          cdp.click(tabId, x, y, async () => {
+            await recheck();
+            this.options.checkpoint?.();
+          }),
         async () => {
           await recheck();
-          unwrap(await this.page('domClickAt', { x, y }));
+          this.options.checkpoint?.();
+          unwrap(await this.call(tabId, 'domClickAt', { x, y }));
         },
       ),
     );
@@ -552,7 +623,7 @@ export class AgentBrowser {
    * the debugger is not attached for it, so this resolves undefined when the
    * tab is hidden and the debugger is not already in use.
    */
-  async screen({ activate, compact = false }: { activate: boolean; compact?: boolean }, tabId = this.currentTabId): Promise<Screen | undefined> {
+  async screen({ activate, compact = false, highlight = true }: { activate: boolean; compact?: boolean; highlight?: boolean }, tabId = this.currentTabId): Promise<Screen | undefined> {
     await this.assertAllowed(tabId);
     let tab = await browser.tabs.get(tabId);
     // The user's tab, when they are looking at something else: it is put back after the picture is taken.
@@ -571,8 +642,10 @@ export class AgentBrowser {
     let viewport: Awaited<ReturnType<typeof this.viewportOf>>;
     try {
       viewport = await this.viewportOf(tabId);
-      await this.call(tabId, 'highlight', true).catch(() => undefined);
-      await sleep(150);
+      if (highlight) {
+        await this.call(tabId, 'highlight', true).catch(() => undefined);
+        await sleep(150);
+      }
       raw = await this.capture(tab, activate);
       // A hidden tab is not always drawn: when the debugger gave nothing in time, the tab comes to the front after all.
       if (!raw && activate && !tab.active) {
@@ -580,7 +653,7 @@ export class AgentBrowser {
         raw = await this.capture(tab, activate);
       }
     } finally {
-      await this.call(tabId, 'highlight', false).catch(() => undefined);
+      if (highlight) await this.call(tabId, 'highlight', false).catch(() => undefined);
       if (back !== undefined) await browser.tabs.update(back, { active: true }).catch(() => undefined);
     }
     if (!raw) return undefined;
@@ -611,8 +684,15 @@ export class AgentBrowser {
       }
     }
     if (!tab.active) return undefined;
+    const isStillActive = async () => {
+      const [active] = await browser.tabs.query({ active: true, windowId: tab.windowId }).catch(() => []);
+      return active?.id === tabId;
+    };
     const visible = async () => {
+      // Re-verify right before and right after captureVisibleTab so switching to an out-of-scope tab never leaks pixels.
+      if (!(await isStillActive())) throw new ActionError('The active tab changed while taking the screenshot.');
       const dataUrl = await browser.tabs.captureVisibleTab(tab.windowId, { format: 'jpeg', quality: 70 });
+      if (!(await isStillActive())) throw new ActionError('The active tab changed while taking the screenshot.');
       return dataUrl.slice(dataUrl.indexOf(',') + 1);
     };
     try {
